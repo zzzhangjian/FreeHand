@@ -1,13 +1,15 @@
 """Single-layer task lifecycle and provider requests, using offline services."""
 from pathlib import Path
 import threading
+import json
+import sys
 from uuid import uuid4
 
 import pytest
 
 from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
-from freehand import session, workflows
+from freehand import session, workflow_executors, workflows
 from repl_driver import wait_until
 import test_server
 
@@ -130,7 +132,7 @@ def test_stop_interrupts_a_model_request_waiting_for_headers(client):
 
 
 def test_discovery_reports_only_verified_version_and_missing_tools(client, monkeypatch):
-    monkeypatch.setattr(workflows.shutil, "which", lambda name: "/installed/pi" if name == "pi" else None)
+    monkeypatch.setattr(workflows, "agent_binary", lambda name: "/installed/pi" if name == "pi" else None)
     called = []
 
     def version(args, **kwargs):
@@ -141,7 +143,115 @@ def test_discovery_reports_only_verified_version_and_missing_tools(client, monke
     monkeypatch.setattr(workflows.subprocess, "run", version)
     items = client.request("/api/task-executors/probe", {})[1]["tools"]
     pi = next(tool for tool in items if tool["id"] == "pi")
-    assert pi["version"] == "1.2.3" and pi["execution"] == "unverified"
+    assert pi["version"] == "1.2.3" and pi["execution"] == "read_only"
     assert pi["noninteractive"]
     assert all(tool["status"] == "missing" for tool in items if tool["id"] != "pi")
     assert called == [(["/installed/pi", "--version"], Path.home()), (["/installed/pi", "--help"], Path.home())]
+
+
+@pytest.mark.skipif(not workflow_executors.freehand_available(), reason="macOS shell sandbox is unavailable")
+def test_freehand_tool_task_reads_project_and_shell_cannot_write(client):
+    root = client.hub.cwd
+    (root / "review.txt").write_text("Offline fixture content\n")
+    marker = root / "must-not-write.txt"
+    fake = FakeResponses([[call("bash", 1, command="cat review.txt; touch must-not-write.txt")],
+                          [say("Reviewed the sample")]])
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none"})
+        body = goal(executor="freehand", connection="current", model="gpt-test", cwd=str(root))
+        status, task = client.request("/api/tasks", body)
+        assert status == 200, task
+        path = f"/api/tasks/{body['id']}"
+        wait_until(lambda: client.request(path)[1]["status"] != "running")
+        task = client.request(path)[1]
+        assert task["status"] == "completed", task
+        assert task["result"]["output"] == "Reviewed the sample"
+        assert task["result"]["executor_session"]
+        assert "Offline fixture content" in str(fake.requests[-1]["input"])
+        assert "Operation not permitted" in str(fake.requests[-1]["input"])
+        assert not marker.exists()
+        assert [event["started"] for event in task["events"] if event["kind"] == "tool"] == [True, False]
+    finally:
+        fake.close()
+
+
+def fake_cli(monkeypatch, tmp_path, script):
+    entry = tmp_path / "agent_fixture.py"
+    entry.write_text(script, encoding="utf-8")
+    monkeypatch.setattr(workflow_executors, "agent_binary", lambda _: sys.executable)
+    monkeypatch.setattr(workflow_executors, "cli_args", lambda name, model: [str(entry), name, model or "default"])
+
+
+@pytest.mark.parametrize("executor", workflow_executors.EXTERNAL)
+def test_external_executor_reads_stdout_and_stores_only_selected_fields(client, tmp_path, monkeypatch, executor):
+    pi_message = {"role": "assistant", "content": [{"type": "text", "text": "Reviewed"}],
+                  "model": "sandbox-model", "stopReason": "stop", "usage": {"input": 3, "output": 2}}
+    fixtures = {
+        "codex": [{"type": "thread.started", "thread_id": "fake-thread"},
+                  {"type": "item.started", "item": {"type": "command_execution", "command": "private diagnostic"}},
+                  {"type": "item.completed", "item": {"type": "agent_message", "text": "Reviewed"}},
+                  {"type": "turn.completed", "usage": {"input_tokens": 3, "output_tokens": 2}}],
+        "claude": [{"type": "stream_event", "event": {"type": "content_block_start",
+                    "content_block": {"type": "tool_use", "name": "Read"}}},
+                   {"type": "assistant", "message": {"model": "sandbox-model"}},
+                   {"type": "result", "subtype": "success", "result": "Reviewed", "session_id": "fake-thread",
+                    "usage": {"input_tokens": 3, "output_tokens": 2}}],
+        "pi": [{"type": "tool_execution_start", "toolName": "read"}, {"type": "agent_end", "messages": [pi_message]}],
+    }
+    project = str(client.hub.cwd.resolve())
+    check_write = executor != "codex" and workflow_executors.freehand_available()
+    fake_cli(monkeypatch, tmp_path, f"""
+import json, os, sys
+from pathlib import Path
+assert sys.argv[2] == 'chosen-model'
+assert sys.stdin.read() == '- Review the sample change'
+assert os.getcwd() == {project!r}
+if {check_write!r}:
+    try:
+        Path("must-not-write.txt").write_text("fixture")
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("the task changed its project")
+print('unexpected raw diagnostic')
+for event in json.loads({json.dumps(fixtures)!r})[sys.argv[1]]:
+    print(json.dumps(event), flush=True)
+print('private diagnostic', file=sys.stderr)
+""")
+    body = goal(executor=executor, model="chosen-model", goal="- Review the sample change", cwd=project)
+    status, task = client.request("/api/tasks", body)
+    assert status == 200, task
+    path = f"/api/tasks/{body['id']}"
+    wait_until(lambda: client.request(path)[1]["status"] != "running")
+    task = client.request(path)[1]
+    assert task["status"] == "completed", task
+    assert task["result"]["output"] == "Reviewed"
+    assert task["result"]["usage"] == {"input_tokens": 3, "output_tokens": 2}
+    assert any(event["kind"] == "tool" for event in task["events"])
+    assert "diagnostic" not in str(task)
+    assert not (client.hub.cwd / "must-not-write.txt").exists()
+
+
+def test_stopping_external_process_interrupts_wait_for_output(client, tmp_path, monkeypatch):
+    fake_cli(monkeypatch, tmp_path, """
+import json, time
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "Started"}}), flush=True)
+time.sleep(30)
+""")
+    body = goal(executor="codex", no_project=True)
+    assert client.request("/api/tasks", body)[0] == 200
+    path = f"/api/tasks/{body['id']}"
+    wait_until(lambda: any(e["kind"] == "text" for e in client.request(path)[1]["events"]))
+    assert client.request(path + "/stop", {})[0] == 200
+    wait_until(lambda: client.request(path)[1]["status"] == "stopped", timeout=5)
+    assert not client.request("/api/ping")[1]["busy"]
+
+
+def test_cli_launch_pins_read_only_options():
+    codex = workflow_executors.cli_args("codex", None)
+    claude = workflow_executors.cli_args("claude", None)
+    pi = workflow_executors.cli_args("pi", None)
+    assert "--sandbox" in codex and "read-only" in codex
+    assert "never" in codex and "mcp_servers={}" in codex and "multi_agent" in codex
+    assert "--restricted" in claude and "--strict-mcp-config" in claude and "Read,Glob,Grep" in claude
+    assert "--no-extensions" in pi and "--no-mcp" in pi and "read,grep,find,ls" in pi

@@ -3,6 +3,9 @@
   const active = (status) => status === "running" || status === "stopping";
   const labels = { running: "Running", stopping: "Stopping…", completed: "Completed", failed: "Failed",
     stopped: "Stopped", unconfirmed: "Status unconfirmed" };
+  const executors = { demo: "Offline example", model: "Model only", freehand: "Freehand", codex: "Codex",
+    claude: "Claude Code", pi: "Pi" };
+  const external = ["codex", "claude", "pi"];
   const group = (project) => view.overview?.task_groups?.[project || ""] || { items: [], active: 0, count: 0 };
   const enabled = () => Boolean(desktop && view.overview?.workflows === 1);
   const filters = new Set();
@@ -126,20 +129,28 @@
       goal.value = previous.goal || selection;
       goal.maxLength = 32_000;
       goal.required = true;
-      const mode = el("select"), profile = el("select"), model = el("input");
+      const mode = el("select"), profile = el("select"), model = el("input"), externalModel = el("input");
       const option = (value, label) => {
         const o = el("option", "", label); o.value = value; return o;
       };
       const profiles = capable.connections.filter((item) => item.supported);
-      mode.append(option("model", "Model only"), option("demo", "Offline example"));
-      mode.firstElementChild.disabled = !profiles.length;
-      mode.value = profiles.length ? previous.executor || "model" : "demo";
+      mode.append(...Object.entries(executors).map(([id, name]) => {
+        const o = option(id, name);
+        o.disabled = (id === "model" && !profiles.length)
+          || (id === "freehand" && (!capable.freehand || !profiles.length))
+          || (external.includes(id) && !capable.tools.some((tool) => tool.id === id && tool.execution === "read_only"));
+        return o;
+      }));
+      const canUse = [...mode.options].some((o) => o.value === previous.executor && !o.disabled);
+      mode.value = canUse ? previous.executor : profiles.length ? "model" : "demo";
       profile.append(...profiles.map((p) => option(p.id, p.name)));
       const wanted = previous.connection || capable.active_connection;
       if (profiles.some((p) => p.id === wanted)) profile.value = wanted;
       const defaultModel = () => profiles.find((p) => p.id === profile.value)?.model || "";
-      model.value = previous.model || defaultModel();
-      model.maxLength = 1000;
+      model.value = external.includes(previous.executor) ? defaultModel() : previous.model || defaultModel();
+      externalModel.value = external.includes(previous.executor) ? previous.model || "" : "";
+      externalModel.placeholder = tr("Use the CLI default");
+      model.maxLength = externalModel.maxLength = 1000;
       const field = (text, control) => {
         const label = el("label");
         label.append(el("span", "", text), control);
@@ -147,19 +158,28 @@
       };
       const modelFields = el("div", "workflow-form");
       modelFields.append(field("Connection", profile), field("Model", model));
+      const externalField = field("Model (optional)", externalModel);
       const describe = el("p", "muted");
       const payload = () => ({ id, goal: goal.value, executor: mode.value, connection: profile.value,
-        model: model.value.trim(), source, ...(project === null ? { no_project: true } : { cwd: project }) });
+        model: (external.includes(mode.value) ? externalModel : model).value.trim(),
+        source, ...(project === null ? { no_project: true } : { cwd: project }) });
       const sync = () => {
-        const direct = mode.value === "model";
-        modelFields.hidden = !direct;
-        model.required = direct;
-        describe.textContent = direct ? tr("Only this text is sent to the selected connection. Tools are disabled.")
-          : tr("Runs a sample task locally without a model request.");
+        const local = mode.value === "model" || mode.value === "freehand";
+        modelFields.hidden = !local;
+        model.required = local;
+        externalField.hidden = !external.includes(mode.value);
+        describe.textContent = tr({
+          demo: "Runs a sample task locally without a model request.",
+          model: "Only this text is sent to the selected connection. Tools are disabled.",
+          freehand: "Freehand can run read-only shell commands without shell network access.",
+          codex: "Codex uses its local login and its read-only sandbox.",
+          claude: "Claude Code uses its local login and read-only file tools.",
+          pi: "Pi uses its local login and read-only file tools.",
+        }[mode.value]);
       };
       const remember = () => keep(key, payload());
       form.addEventListener("input", remember);
-      mode.addEventListener("change", sync);
+      mode.addEventListener("change", () => { externalModel.value = ""; sync(); remember(); });
       profile.addEventListener("change", () => { model.value = defaultModel(); remember(); });
       sync();
       const probes = el("details"), items = el("ul", "workflow-probes");
@@ -178,13 +198,13 @@
         finally { probe.disabled = false; }
       });
       drawProbes(capable.tools);
-      probes.append(el("summary", "", "External agent availability"), items, probe,
-        el("p", "muted", "External task execution is awaiting verification."));
+      probes.append(el("summary", "", "External agent availability"), items, probe);
       const error = el("div", "workflow-error");
       error.setAttribute("role", "alert");
       const run = el("button", "btn ink", "Run task");
       run.type = "submit";
-      form.append(field("Task goal", goal), field("Executor", mode), modelFields, describe, probes, error, run);
+      form.append(field("Task goal", goal), field("Executor", mode), modelFields, externalField, describe, probes,
+        error, run);
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         if (run.disabled) return;
@@ -213,6 +233,8 @@
     const panel = el("div", "workflow-panel"), status = el("p", "muted");
     status.setAttribute("role", "status");
     const goal = el("p", "workflow-goal raw"), out = el("pre", "workflow-output raw"), usage = el("p", "muted");
+    const toolStatus = el("p", "muted workflow-tool");
+    toolStatus.hidden = true;
     const stop = button("Stop task", async () => {
       stop.disabled = true;
       try { render(await api(`/api/tasks/${id}/stop`, {})); }
@@ -224,7 +246,7 @@
       close();
       input.focus();
     }));
-    panel.append(context, heading, actions, status, goal, out, usage);
+    panel.append(context, heading, actions, status, goal, toolStatus, out, usage);
     taskView.replaceChildren(panel);
     taskView.hidden = false;
     main.classList.add("workflow-open");
@@ -232,8 +254,9 @@
     drawSessions();
     let after = 0, text = "", failed = false;
     function render(task) {
-      const label = task.executor === "demo" ? tr("Offline example") : task.result.actual_model || task.model;
-      status.textContent = `${tr(labels[task.status])} · ${label}`;
+      const model = task.result.actual_model || task.model;
+      const executor = tr(executors[task.executor] || task.executor);
+      status.textContent = [tr(labels[task.status]), executor, model].filter(Boolean).join(" · ");
       heading.textContent = task.title;
       context.textContent = task.project || tr("No project");
       goal.textContent = task.goal;
@@ -241,6 +264,10 @@
         if (evt.seq <= after) continue;
         after = evt.seq;
         if (evt.kind === "text") text += evt.text;
+        if (evt.kind === "tool") {
+          toolStatus.hidden = false;
+          toolStatus.textContent = tr("Tool $1", evt.name);
+        }
       }
       out.textContent = task.result.output ?? text;
       if (task.result.error) usage.textContent = task.result.error;

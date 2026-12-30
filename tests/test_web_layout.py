@@ -123,6 +123,40 @@ def test_desktop_task_from_conversation_can_be_reopened_from_its_project(client,
     assert not page.exceptions
 
 
+def test_desktop_task_selects_external_executor_and_shows_its_tools(client, chrome_page, monkeypatch, tmp_path):
+    from freehand import workflows
+    from test_workflows import fake_cli
+
+    fake_cli(monkeypatch, tmp_path, """
+import json, sys
+assert sys.argv[1:] == ['pi', 'fixture/model']
+assert sys.stdin.read() == 'Review the project'
+print(json.dumps({'type': 'tool_execution_start', 'toolName': 'read'}))
+print(json.dumps({'type': 'agent_end', 'messages': [
+    {'role': 'assistant', 'content': [{'type': 'text', 'text': 'Reviewed by Pi'}],
+     'model': 'actual-fixture', 'stopReason': 'stop', 'usage': {'input': 5, 'output': 2}}
+]}))
+""")
+    monkeypatch.setattr(workflows, "agent_binary", lambda name: "pi" if name == "pi" else None)
+    page = chrome_page
+    page.set_viewport(1280, 800)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('en'); document.querySelector('.workflow-from-chat').click()")
+    page.wait_for("dialog.open && Boolean(dialog.querySelector('select option[value=pi]:not(:disabled)'))")
+    page.eval("""const form = dialog.querySelector('form.workflow-form');
+        const mode = form.querySelector('select');
+        mode.value = 'pi';
+        mode.dispatchEvent(new Event('change'));
+        form.querySelector('input[placeholder="Use the CLI default"]').value = 'fixture/model';
+        form.querySelector('textarea').value = 'Review the project';
+        form.requestSubmit();""")
+    page.wait_for("document.querySelector('.workflow-output')?.textContent === 'Reviewed by Pi'")
+    assert page.eval("document.querySelector('.workflow-tool').textContent.includes('read')")
+    assert page.eval("document.querySelector('.workflow-panel [role=status]').textContent.includes('Pi · actual-fixture')")
+    assert not page.exceptions
+
+
 def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, chrome_page):
     from test_no_project import record
 

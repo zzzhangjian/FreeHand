@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import sqlite3
 import subprocess
 import threading
@@ -17,11 +16,13 @@ import uuid
 from freehand import connections, session
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled
+from freehand.workflow_executors import (CommandTask, EXTERNAL, FreehandTask, LABELS, OUTPUT_LIMIT, TOOL_TIMEOUT,
+                                        TaskError, agent_binary, agent_environment, command_available,
+                                        freehand_available)
 from freehand.workbench import WorkbenchError
 
 ACTIVE = ("running", "stopping")
 INPUT_LIMIT = 32_000
-OUTPUT_LIMIT = 64_000
 TOOLS = {
     "codex": (("exec", "--help"), ("--json", "--model")),
     "claude": (("--help",), ("--print", "--output-format")),
@@ -32,12 +33,6 @@ MODEL_PROVIDERS = (providers.RESPONSES, providers.CHAT, providers.ANTHROPIC)
 TASK_SUMMARY = "id, project, created, status, owner, title, source"
 
 
-class TaskError(ValueError):
-    def __init__(self, message: str, status: int = 400) -> None:
-        super().__init__(message)
-        self.status = status
-
-
 def capabilities(probe: bool = False) -> dict:
     settings = connections.materialize(session.read_settings())
     profiles = [{"id": cid, "name": item["name"], "model": item["config"].get("model")
@@ -46,13 +41,14 @@ def capabilities(probe: bool = False) -> dict:
                 for cid, item in settings["connections"].items()]
     tools = []
     for name, (help_args, flags) in TOOLS.items():
-        path = shutil.which(name)
+        path = agent_binary(name)
         entry = {"id": name, "path": path, "status": "detected" if path else "missing",
-                 "noninteractive": None, "execution": "unverified"}
+                 "noninteractive": None,
+                 "execution": "read_only" if command_available(name, path) else "unavailable"}
         if probe and path:
             try:
                 result = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
-                                        cwd=Path.home(), timeout=4)
+                                        cwd=Path.home(), timeout=4, env=agent_environment(path))
                 version = re.search(rb"\b\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?\b", result.stdout[:4096])
                 entry.update(status="version_verified" if not result.returncode and version else "probe_failed",
                              version=version[0].decode() if not result.returncode and version else None,
@@ -62,13 +58,16 @@ def capabilities(probe: bool = False) -> dict:
             if entry["status"] == "version_verified":
                 try:
                     help_result = subprocess.run([path, *help_args], stdin=subprocess.DEVNULL, capture_output=True,
-                                                 cwd=Path.home(), timeout=4)
+                                                 cwd=Path.home(), timeout=4, env=agent_environment(path))
                     help_text = help_result.stdout[:100_000].decode(errors="replace")
                     entry["noninteractive"] = not help_result.returncode and all(flag in help_text for flag in flags)
                 except (OSError, subprocess.TimeoutExpired):
                     entry["noninteractive"] = False
+            if entry["status"] == "probe_failed" or entry["noninteractive"] is False:
+                entry["execution"] = "unavailable"
         tools.append(entry)
-    return {"connections": profiles, "active_connection": settings["active_connection"], "tools": tools}
+    return {"connections": profiles, "active_connection": settings["active_connection"], "tools": tools,
+            "freehand": freehand_available()}
 
 
 class DirectModel(Agent):
@@ -84,6 +83,9 @@ class DirectModel(Agent):
         self._check_cancel()
         if kind == "response.output_text.delta" and self.stream_listener:
             self.stream_listener(kind, data)
+
+    def run_task(self, goal, emit, tool) -> dict:
+        return run_model(self, goal, emit)
 
 
 def run_model(agent: DirectModel, goal: str, emit) -> dict:
@@ -105,7 +107,7 @@ def run_model(agent: DirectModel, goal: str, emit) -> dict:
     usage = response.get("usage")
     if usage:
         agent.account(response)
-    return {"output": answer[:OUTPUT_LIMIT], "truncated": len(answer) > OUTPUT_LIMIT,
+    return {"output": answer,
             "incomplete": response.get("status") == "incomplete", "actual_model": response.get("model"),
             "usage": {key: agent.meta[key] for key in ("input_tokens", "output_tokens")} if usage else None,
             "cost_usd": agent.meta["cost_usd"] if usage and agent.meta["cost_known"] else None}
@@ -116,7 +118,7 @@ class Tasks:
         self.path = auth.home() / "workflows.sqlite3"
         self.owner = uuid.uuid4().hex
         self.lock = threading.RLock()
-        self.running: dict[str, tuple[threading.Event, DirectModel | None]] = {}
+        self.running: dict[str, tuple[threading.Event, DirectModel | FreehandTask | CommandTask | None]] = {}
 
     @contextmanager
     def connect(self):
@@ -199,11 +201,19 @@ class Tasks:
             raise TaskError("Invalid task ID.")
         if not isinstance(goal, str) or not 0 < len(goal.strip()) <= INPUT_LIMIT:
             raise TaskError(f"Enter a goal of 1–{INPUT_LIMIT} characters.")
-        if executor not in ("demo", "model") or type(body.get("depth", 1)) is not int or body.get("depth", 1) != 1:
+        if (executor not in ("demo", "model", "freehand", *EXTERNAL)
+                or type(body.get("depth", 1)) is not int or body.get("depth", 1) != 1):
             raise TaskError("Choose a supported single-layer executor.", 409)
-        connection, model = (body.get("connection"), body.get("model")) if executor == "model" else (None, None)
-        if executor == "model" and (not isinstance(connection, str) or not connections.clean_models([model])):
+        connection = body.get("connection") if executor in ("model", "freehand") else None
+        model = body.get("model") if executor != "demo" else None
+        if executor in ("model", "freehand") and (not isinstance(connection, str) or not model):
             raise TaskError("Choose a connection and model.")
+        if model not in (None, ""):
+            models = connections.clean_models([model])
+            if not models or (executor in EXTERNAL and models[0].startswith("-")):
+                raise TaskError("Choose a valid model name.")
+            model = models[0]
+        model = model or None
         data = {"goal": goal.strip(), "executor": executor, "connection": connection, "model": model, "source": source}
         saved, project = json.dumps(data, sort_keys=True), str(cwd) if cwd else ""
         with self.lock:
@@ -214,12 +224,12 @@ class Tasks:
                     if row["input"] != saved or row["project"] != project:
                         raise TaskError("This task ID is already in use.", 409)
                     return self.public(row, True)
-                agent = self.model(tid, connection, model, cwd or Path.home()) if executor == "model" else None
+                runner = self.executor(tid, executor, connection, model, cwd)
                 db.execute("""INSERT INTO tasks (id, project, created, status, owner, title, source, input, result)
                               VALUES (?, ?, ?, 'running', ?, ?, ?, ?, '{}')""",
                            (tid, project, time.time(), self.owner, data["goal"].splitlines()[0][:80], source, saved))
                 self.event(db, tid, "status", {"status": "running"})
-            self.running[tid] = (threading.Event(), agent)
+            self.running[tid] = (threading.Event(), runner)
             worker = threading.Thread(target=self.execute, args=(tid, data), daemon=True)
             try:
                 worker.start()
@@ -227,13 +237,22 @@ class Tasks:
                 self.finish(tid, "failed", {"error": "The task worker could not start."})
             return self.detail(tid)
 
-    def model(self, tid: str, connection: str, model: str, cwd: Path) -> DirectModel:
+    def executor(self, tid: str, executor: str, connection: str | None, model: str | None, cwd: Path | None):
+        if executor == "demo":
+            return None
+        if executor in EXTERNAL:
+            workdir = cwd or self.path.parent / "task-runs" / tid
+            if cwd is None:
+                workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            return CommandTask(executor, workdir, model)
         try:
-            cfg, _ = connections.session_route(connection, model, cwd)
+            cfg, _ = connections.session_route(connection, model, cwd or Path.home())
         except WorkbenchError as exc:
             raise TaskError(str(exc), exc.status) from None
         if cfg.get("provider") not in MODEL_PROVIDERS:
-            raise TaskError("This connection does not support model-only tasks.", 409)
+            raise TaskError("This connection does not support the selected task executor.", 409)
+        if executor == "freehand":
+            return FreehandTask(cwd, cfg)
         if cfg.get("request_extra") or cfg.get("reasoning_effort") == "persistent":
             raise TaskError("Use a connection without request overrides or persistent reasoning for model-only tasks.")
         agent = DirectModel(self.path.parent / "task-runs" / tid)
@@ -242,11 +261,13 @@ class Tasks:
         return agent
 
     def execute(self, tid: str, data: dict) -> None:
-        stopped, agent = self.running[tid]
+        stopped, runner = self.running[tid]
         output, pending, flushed = 0, [], 0.0
 
         def emit(text: str, force: bool = False) -> None:
             nonlocal output, flushed
+            if not isinstance(text, str):
+                return
             part = text[:max(0, OUTPUT_LIMIT - output)]
             if part:
                 pending.append(part)
@@ -257,14 +278,28 @@ class Tasks:
                 pending.clear()
                 flushed = time.monotonic()
 
+        tool_events = 0
+
+        def tool(name: str, started: bool) -> None:
+            nonlocal tool_events
+            if tool_events >= 200 or not isinstance(name, str) or not re.fullmatch(r"[\w.:-]{1,64}", name):
+                return
+            with self.connect() as db:
+                self.event(db, tid, "tool", {"name": name, "started": started})
+            tool_events += 1
+
         status, result = "completed", {}
-        timer = threading.Timer(180, agent.cancel) if agent else None
+        timer = threading.Timer(TOOL_TIMEOUT, runner.cancel) if runner else None
         try:
             if stopped.is_set():
                 raise Cancelled()
-            if agent:
+            if runner:
                 timer.start()
-                result = run_model(agent, data["goal"], emit)
+                result = runner.run_task(data["goal"], emit, tool)
+                if result.get("error"):
+                    status = "failed"
+                if len(result.get("output", "")) > OUTPUT_LIMIT:
+                    result.update(output=result["output"][:OUTPUT_LIMIT], truncated=True)
             else:
                 sample = ("Sample review\n", "No files were read or modified.\n",
                           "This example verifies task output, progress and cancellation.")
@@ -280,8 +315,9 @@ class Tasks:
             result = {"error": str(exc) if isinstance(exc, TaskError) else "Connect this model in Settings."}
         except providers.HTTPStatusError as exc:
             status, result = "failed", {"error": f"The model service returned HTTP {exc.status}."}
-        except Exception:  # Provider exceptions can include endpoint URLs, payloads and credentials.
-            status, result = "failed", {"error": "The task could not finish. Check the model connection and try again."}
+        except Exception:  # SDK and CLI exceptions may include endpoint URLs, payloads and credentials.
+            label = LABELS.get(data["executor"], "The model")
+            status, result = "failed", {"error": f"{label} could not finish. Check its connection and try again."}
         finally:
             if timer:
                 timer.cancel()

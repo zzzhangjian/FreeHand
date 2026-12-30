@@ -803,6 +803,7 @@ class Agent:
         self.headless_checkpoint: Callable[[str, int], Any] | None = None
         self.pre_bash_hook: Callable[[str], str | None] | None = None
         self.post_bash_hook: Callable[[str, int, float], Any] | None = None
+        self.bash_prefix: tuple[str, ...] = ()              # a host can restrict the shell without wrapping the model
         self.log_to_stderr = True
         self.login_hint = "`freehand login`"          # how the person signs in again where they are (ui: /login)
         try:
@@ -1731,7 +1732,7 @@ class Agent:
             argv = _osutil.bash_argv(shell, cmd, env)
             script = env.get(script_key)
             try:
-                p = _osutil.popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
+                p = _osutil.popen([*self.bash_prefix, *argv], cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
                                   stdin=subprocess.DEVNULL, env=env)
             except Exception:
                 if script is not None:
