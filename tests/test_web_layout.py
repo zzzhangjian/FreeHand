@@ -83,6 +83,46 @@ def test_desktop_workspace_docks_its_sidebar_and_file_panel(client, chrome_page)
     assert not page.exceptions
 
 
+def test_desktop_task_from_conversation_can_be_reopened_from_its_project(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(1280, 800)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    sid = wb.create(client)
+    start(page, client, sid)
+    page.eval("freehandLanguage('en')")
+    page.wait_for("document.querySelector('.workflow-from-chat')?.checkVisibility()")
+    page.eval("document.querySelector('.workflow-from-chat').click()")
+    page.wait_for("Boolean(document.querySelector('.workflow-form textarea'))")
+    page.eval("""const form = document.querySelector('form.workflow-form');
+        form.querySelector('select').value = 'demo';
+        form.querySelector('select').dispatchEvent(new Event('change'));
+        form.querySelector('textarea').value = 'Review the sample change';
+        form.requestSubmit();""")
+    page.wait_for("document.querySelector('.workflow-output')?.textContent.includes('No files were read')")
+    page.wait_for("document.querySelector('.workflow-panel [role=status]')?.textContent.includes('Completed')")
+    page.wait_for("Boolean(document.querySelector('#project-list .workflow-row'))")
+    page.eval("""[...document.querySelectorAll('.workflow-actions button')]
+        .find(button => button.textContent === 'Back to conversation').click();
+        document.querySelector('#project-list .workflow-row').click();""")
+    page.wait_for("document.querySelector('.workflow-output')?.textContent.includes('This example verifies')")
+    page.eval("document.querySelector('.workflow-source').click()")
+    page.wait_for(f"view.session === {json.dumps(sid)} && document.querySelector('.workflow-view').hidden")
+    project_add = '#project-list [aria-label="New conversation or task"]'
+    page.eval(f"document.querySelector({json.dumps(project_add)}).click()")
+    menu_item(page, "New task")
+    page.wait_for("dialog.open && Boolean(document.querySelector('.workflow-form textarea'))")
+    page.eval("""const draftGoal = document.querySelector('.workflow-form textarea');
+        draftGoal.value = 'Keep this draft';
+        draftGoal.dispatchEvent(new Event('input', { bubbles: true }));
+        dialog.close();""")
+    page.wait_for("!dialog.open")
+    assert page.eval("document.querySelectorAll('#project-list .workflow-row').length") == 1
+    page.eval(f"document.querySelector({json.dumps(project_add)}).click()")
+    menu_item(page, "New task")
+    page.wait_for("dialog.open && document.querySelector('.workflow-form textarea')?.value === 'Keep this draft'")
+    assert not page.exceptions
+
+
 def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, chrome_page):
     from test_no_project import record
 

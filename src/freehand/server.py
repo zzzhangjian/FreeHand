@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, safepath, session, session_search,
-                      snapshots, ui, usercommands, workbench)
+                      snapshots, ui, usercommands, workbench, workflows)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, osutil, providers
@@ -381,6 +381,7 @@ class Hub:
         self.build = ""                              # set by a background server (daemon.py), for its client
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
+        self.tasks = workflows.Tasks()
         self.html_previews = HTMLPreviews()
         self.update_lock = threading.Condition()
         self.pending_replies = 0
@@ -418,7 +419,7 @@ class Hub:
 
     def busy(self) -> bool:
         with self.lock:
-            return any(c.busy for c in self.controllers.values())
+            return bool(self.tasks.running) or any(c.busy for c in self.controllers.values())
 
     @contextmanager
     def using_service(self, *, activity: bool = True):
@@ -464,7 +465,7 @@ class Hub:
                 if state and not (state.get("done") or state.get("error")):
                     return None, "work"
             with self.lock:
-                if any(c.busy or c.queued or c.waiting for c in self.controllers.values()):
+                if self.tasks.running or any(c.busy or c.queued or c.waiting for c in self.controllers.values()):
                     return None, "work"
             ticket = str(self.update_epoch)
             if stop is not None:
@@ -558,7 +559,8 @@ class Hub:
         return found
 
     def projects(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = (),
-                 found: list[dict[str, Any]] | None = None, *, sessions: bool = True) -> list[dict[str, Any]]:
+                 found: list[dict[str, Any]] | None = None, *, sessions: bool = True,
+                 task_projects: Any = ()) -> list[dict[str, Any]]:
         """The sidebar's projects, each a folder with its sessions: every folder an interactive session was started
         in and every folder added by hand, less the ones taken off the list. *cwd*, the folder being looked at, is
         always there. Folders with sessions come first, the one written to last at the top (a session that is working
@@ -582,7 +584,7 @@ class Hub:
                  if p not in rows and Path(p).is_dir()]
         hidden = set(saved.get("hidden") or []) - {str(cwd)}
         every = set(every)
-        shown = [p for p in list(rows) + fresh if p not in hidden]
+        shown = [p for p in dict.fromkeys([*rows, *task_projects, *fresh]) if p not in hidden]
         names = project_names(shown, saved.get("names") or {})
         projects = []
         for p in shown[:max(limit, 1)]:
@@ -693,7 +695,8 @@ class Hub:
         kind = query.get("kind")
         needle = query.get("q", "").strip().casefold()
         if kind == "projects":
-            rows = self.projects(self.location(query), limit=10**6, sessions=False)
+            rows = self.projects(self.location(query), limit=10**6, sessions=False,
+                                 task_projects=(project for project in self.tasks.sidebar() if project))
             matches = [r for r in rows if project_matches(r["name"], r["path"], needle)] if needle else rows
         elif kind == "conversations" or (kind == "sessions" and query.get("path")):
             project = query["path"] if kind == "sessions" else None
@@ -712,7 +715,9 @@ class Hub:
 
     def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = ()) -> dict[str, Any]:
         found = self.listed_sessions(_interactive)
-        projects = self.projects(cwd, limit=10**6, every=every, found=found)
+        task_groups = self.tasks.sidebar()
+        projects = self.projects(cwd, limit=10**6, every=every, found=found,
+                                 task_projects=(project for project in task_groups if project))
         names = {p["path"]: p["name"] for p in projects}
         loose = [s for s in found if s.get("interactive") and session.project_path(s) is None]
         archived = sum(bool(s.get("archived")) for s in loose)
@@ -738,7 +743,8 @@ class Hub:
         # process is slow to start on Windows: three of them on every refresh of the sidebar (#1083).
         root = session.git_root(cwd.resolve()) if cwd else None
         project = str(root or cwd.resolve()) if cwd else None            # session.project_key(cwd)
-        return {"version": __version__, "message_modes": ["steer", "queue"],
+        return {"version": __version__, "message_modes": ["steer", "queue"], "workflows": 1,
+                "task_groups": {key: group for key, group in task_groups.items() if not key or key in names},
                 "cwd": str(cwd) if cwd else None, "no_project": no_project,
                 "home": str(Path.home()), "sessions": rows,
                 "image_input_max": attachments.INPUT_MAX, "image_max_bytes": attachments.budget(fresh),
@@ -1230,6 +1236,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": str(exc), "code": exc.code}, exc.status)
         except ApiError as exc:
             self.json(exc.payload, exc.status)
+        except workflows.TaskError as exc:
+            self.json({"error": str(exc), "code": "task_error"}, exc.status)
         except (ControlError, session.SettingsError) as exc:
             self.json({"error": str(exc), "code": "refused", "detail": getattr(exc, "detail", "")}, 409)
         except (BrokenPipeError, ConnectionResetError):
@@ -1287,6 +1295,22 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(502, message, code="discovery_" + code) from None
         elif parts == ["api", "sidebar"]:
             self.json(hub.sidebar(query))
+        elif parts == ["api", "tasks"]:
+            offset = query.get("offset", "0")
+            if not re.fullmatch(r"\d{1,8}", offset):
+                raise ApiError(400, "Invalid task offset.")
+            all_projects = query.get("all") == "1"
+            project = hub.location(query) if not all_projects else None
+            self.json({"items": hub.tasks.list(str(project) if project else None, all_projects=all_projects,
+                                             query=query.get("q", ""), offset=int(offset),
+                                             source=query.get("source", ""))})
+        elif parts == ["api", "task-executors"]:
+            self.json(workflows.capabilities())
+        elif len(parts) == 3 and parts[:2] == ["api", "tasks"]:
+            after = query.get("after", "0")
+            if not re.fullmatch(r"\d{1,18}", after):
+                raise ApiError(400, "Invalid task event position.")
+            self.json(hub.tasks.detail(parts[2], int(after)))
         elif parts == ["api", "archived"]:            # a project's archived sessions, which the list leaves out
             project = None if query.get("no_project") == "1" else str(query.get("path") or "")
             archived = hub.listed_sessions(lambda s: _interactive(s) and bool(s.get("archived"))
@@ -1526,6 +1550,8 @@ class Handler(BaseHTTPRequestHandler):
             if exc.status in (400, 413):              # perhaps refused before the body was read: as above
                 self.close_connection = True
             self.json(exc.payload, exc.status)
+        except workflows.TaskError as exc:
+            self.json({"error": str(exc), "code": "task_error"}, exc.status)
         except workbench.WorkbenchError as exc:
             self.json({"error": str(exc), "code": exc.code}, exc.status)
         except (ControlError, session.SettingsError) as exc:
@@ -1565,6 +1591,19 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if parts == ["api", "sessions"]:
             return {"id": hub.create(hub.location(data), data.get("worktree"), data.get("picker")).dir.name}
+        if parts == ["api", "tasks"]:
+            cwd, source = hub.location(data), data.get("source")
+            if source is not None:
+                if not isinstance(source, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", source):
+                    raise ApiError(400, "Invalid source conversation.")
+                info = session.info(hub.controller(source).dir)
+                if not _interactive(info) or session.project_path(info) != (str(cwd) if cwd else None):
+                    raise ApiError(409, "The source conversation belongs to another project.")
+            return hub.tasks.start(cwd, data, source=source)
+        if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "stop":
+            return hub.tasks.stop(parts[2])
+        if parts == ["api", "task-executors", "probe"]:
+            return workflows.capabilities(probe=True)
         if parts == ["api", "projects", "rename"]:
             hub.rename_project(data.get("path"), data.get("name"))
             return {"ok": True}
@@ -1752,6 +1791,7 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
     hub.search_index.warm()
 
     def close_workbench() -> None:
+        hub.tasks.close()
         for controller in list(hub.controllers.values()):
             controller.closed = True
             controller.suggestions.cancel()

@@ -3724,6 +3724,7 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   if (!view.state || pickerName() !== previousName) drawModel();
   $("about").textContent = "";                        // the version is in Settings, About
   drawSessions();
+  window.freehandTasks?.controls();
   if (view.sidebar && refreshSidebar) loadSidebarPage();
   return data;
 }
@@ -3978,7 +3979,11 @@ function projectHead(p, open, browse = false) {
     "-", ["Remove from the sidebar", () => removeProject(p)],
   ]));
   tools.querySelector("button").dataset.menu = `project:${p.path}`;
-  if (!p.missing) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
+  if (!p.missing) {
+    if (window.freehandTasks?.enabled()) {
+      tool("plus", "New conversation or task", (button) => window.freehandTasks.newMenu(button, p.path));
+    } else tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
+  }
   // a closed folder for a folded project, an open one for a project whose conversations show
   const mark = icon(open ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
@@ -3988,6 +3993,7 @@ function projectHead(p, open, browse = false) {
     head.classList.toggle("current", open);
     tools.before(el("span", "meta", plural(p.count, "session")));
   } else if (!open) addFoldedDot(head.querySelector(".name"), p.sessions);
+  if (!browse) window.freehandTasks?.projectStatus(head, tools, p.path);
   const fold = () => {
     if (browse) { browseSidebar("sessions", p); return; }
     if (open) view.folded.add(p.path); else view.folded.delete(p.path);
@@ -4022,9 +4028,17 @@ function recent(items, kind, selected) {
 function appendSessions(box, group) {
   const kind = group.path === null ? "conversations" : "sessions";
   const rows = recent(group.sessions, kind, (s) => s.id === view.session);
-  for (const s of rows) box.append(sessionRow(s));
-  if (!rows.length) box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
-  if (group.count > rows.length) box.append(viewAll(kind, group));
+  const tasks = window.freehandTasks?.forProject(group.path) || [];
+  const filtered = window.freehandTasks?.runningOnly(group.path);
+  const entries = rows.filter((s) => !filtered || rowBusy(s)).map((s) => ({
+    date: s.asked, priority: s.question_count ? 0 : rowBusy(s) ? 1 : s.pinned ? 2 : 3, draw: () => sessionRow(s),
+  }));
+  entries.push(...tasks);
+  if (tasks.length || filtered) entries.sort((a, b) => a.priority - b.priority || b.date - a.date);
+  for (const entry of entries) box.append(entry.draw());
+  if (!entries.length) box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
+  if (group.count > rows.length && !filtered) box.append(viewAll(kind, group));
+  window.freehandTasks?.appendHistory(box, group.path);
 }
 
 function viewAll(kind, group) {
@@ -4146,9 +4160,13 @@ function drawSessions() {
   const active = document.activeElement, root = $("sessions"), scroll = root.scrollTop;
   if (active?.matches(".proj-head input")) return;  // polling must not discard a name being edited
   const focused = root.contains(active) ? active.closest?.(".row, .proj-head") : null;
+  const task = focused?.dataset.task;
   const menu = focused?.querySelector("[data-menu]")?.dataset.menu;
   drawSessionLists();
-  if (menu && menu !== view.menuFrom?.dataset.menu) {
+  if (task) {
+    [...root.querySelectorAll("[data-task]")].find((b) => b.dataset.task === task)?.focus({ preventScroll: true });
+    root.scrollTop = scroll;
+  } else if (menu && menu !== view.menuFrom?.dataset.menu) {
     const button = [...root.querySelectorAll("[data-menu]")].find((b) => b.dataset.menu === menu);
     const target = active.tagName === "BUTTON" ? button : button?.closest(".row, .proj-head");
     target?.focus({ preventScroll: true });
@@ -4176,7 +4194,7 @@ function drawSessionLists() {
   const q = view.filter.trim().toLowerCase();
   // conversations outside a project are listed once there are some: an empty heading is not worth its room
   const loose = view.overview?.no_project;
-  const none = !loose || (!loose.sessions.length && !loose.archived);
+  const none = !loose || (!loose.sessions.length && !loose.archived && !view.overview?.task_groups?.[""]?.count);
   const pinned = view.overview?.pinned || [];
   $("pinned").hidden = Boolean(q) || !pinned.length;
   $("conversations").hidden = Boolean(q) || none;
@@ -4205,7 +4223,10 @@ function drawSessionLists() {
       const row = results.appendChild(sessionRow(s, name, true));
       if (s.line) { row.classList.add("hit"); row.querySelector(".name").after(hitLine(s.line, q, 12)); }
     }
-    if (!hits.length && !named.length) results.append(el("div", "empty", found ? "No session matches." : "Searching…"));
+    const tasks = window.freehandTasks?.searchRows(results, q) || 0;
+    if (!hits.length && !named.length && !tasks) {
+      results.append(el("div", "empty", found ? "No session matches." : "Searching…"));
+    }
     drawActivity();
     return;
   }
@@ -4789,6 +4810,7 @@ function putInInput(text) {
 // *going*: the project being opened (openFolder). The draft before is kept where it was written, and from here the
 // page is on the project: the welcome names it, and its draft is the one brought.
 function clearSession(loading = false, going = null) {
+  window.freehandTasks?.close();
   // The visible session can already belong to a different project than the sidebar. New follows the session.
   const target = view.sessionProject;
   if (!going && target && target.path !== view.cwd) return openFolder(target.path, target.loading);
@@ -4865,6 +4887,7 @@ function drawOpening(data, opened = false) {
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
 async function openSession(id, carry = false, onOpen) {
+  window.freehandTasks?.close();
   window.freehandSuggestions?.leave();
   const focusStart = typeof document === "undefined" ? null : document.activeElement;
   const controller = new AbortController();
@@ -8034,7 +8057,10 @@ const removeProject = guard(async (p) => {
   toast("removed from the sidebar; its sessions are kept");
 });
 $("add-project").addEventListener("click", () => addProject());
-$("new-conversation").addEventListener("click", newConversation);
+$("new-conversation").addEventListener("click", () => {
+  if (window.freehandTasks?.enabled()) window.freehandTasks.newMenu($("new-conversation"), null);
+  else newConversation();
+});
 
 // Typing with nothing to type into (after clicking the conversation, say) writes in the message input, as chat apps
 // do. Not over a control that takes keys of its own, nor in a dialog.
@@ -8349,7 +8375,8 @@ window.addEventListener("hashchange", () => {
   // (and, while one works, in a tab out of sight too: its end is what a notification says)
   let last = Date.now();
   setInterval(() => {
-    const working = sessionGroups(view.overview).some((p) => p.sessions.some(rowBusy));
+    const working = sessionGroups(view.overview).some((p) => p.sessions.some(rowBusy))
+      || Object.values(view.overview?.task_groups || {}).some((group) => group.active);
     if (document.hidden && !working) return;
     if (!document.hidden && ($("sessions").contains(document.activeElement) || document.querySelector(".pop"))) return;
     if (!working && Date.now() - last < 20000) return;

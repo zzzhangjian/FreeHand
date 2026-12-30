@@ -1,0 +1,321 @@
+"""WorkFreeHand single-node tasks, owned by the local service."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import threading
+import time
+from typing import Any
+import uuid
+
+from freehand import connections, session
+from freehand.runtime import auth, providers
+from freehand.runtime.agent import Agent, Cancelled
+from freehand.workbench import WorkbenchError
+
+ACTIVE = ("running", "stopping")
+INPUT_LIMIT = 32_000
+OUTPUT_LIMIT = 64_000
+TOOLS = {
+    "codex": (("exec", "--help"), ("--json", "--model")),
+    "claude": (("--help",), ("--print", "--output-format")),
+    "pi": (("--help",), ("--print", "--mode")),
+    "opencode": (("run", "--help"), ("--format", "--model")),
+}
+MODEL_PROVIDERS = (providers.RESPONSES, providers.CHAT, providers.ANTHROPIC)
+TASK_SUMMARY = "id, project, created, status, owner, title, source"
+
+
+class TaskError(ValueError):
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def capabilities(probe: bool = False) -> dict:
+    settings = connections.materialize(session.read_settings())
+    profiles = [{"id": cid, "name": item["name"], "model": item["config"].get("model")
+                 or session.DEFAULT_MODELS.get(item["config"].get("provider") or providers.RESPONSES, ""),
+                 "supported": (item["config"].get("provider") or providers.RESPONSES) in MODEL_PROVIDERS}
+                for cid, item in settings["connections"].items()]
+    tools = []
+    for name, (help_args, flags) in TOOLS.items():
+        path = shutil.which(name)
+        entry = {"id": name, "path": path, "status": "detected" if path else "missing",
+                 "noninteractive": None, "execution": "unverified"}
+        if probe and path:
+            try:
+                result = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
+                                        cwd=Path.home(), timeout=4)
+                version = re.search(rb"\b\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?\b", result.stdout[:4096])
+                entry.update(status="version_verified" if not result.returncode and version else "probe_failed",
+                             version=version[0].decode() if not result.returncode and version else None,
+                             exit_code=result.returncode)
+            except (OSError, subprocess.TimeoutExpired):
+                entry["status"] = "probe_failed"
+            if entry["status"] == "version_verified":
+                try:
+                    help_result = subprocess.run([path, *help_args], stdin=subprocess.DEVNULL, capture_output=True,
+                                                 cwd=Path.home(), timeout=4)
+                    help_text = help_result.stdout[:100_000].decode(errors="replace")
+                    entry["noninteractive"] = not help_result.returncode and all(flag in help_text for flag in flags)
+                except (OSError, subprocess.TimeoutExpired):
+                    entry["noninteractive"] = False
+        tools.append(entry)
+    return {"connections": profiles, "active_connection": settings["active_connection"], "tools": tools}
+
+
+class DirectModel(Agent):
+    @property
+    def tools(self) -> list[dict[str, Any]]:
+        return []
+
+    def sending(self, body: dict, key: str, cache_points: list[int] | None = None) -> None:
+        # The task event log records text and normalized usage. Provider wire payloads may contain sensitive data.
+        pass
+
+    def _on_stream(self, kind: str, data: dict[str, Any]) -> None:
+        self._check_cancel()
+        if kind == "response.output_text.delta" and self.stream_listener:
+            self.stream_listener(kind, data)
+
+
+def run_model(agent: DirectModel, goal: str, emit) -> dict:
+    token, kind = agent.credentials()
+    if kind == "none" and agent.cfg.get("auth") == "api_key":
+        raise TaskError("Connect an API key for this model in Settings.", 409)
+    agent.items = [agent.provider.user([{"type": "input_text", "text": goal}])]
+    agent.stream_listener = lambda _, data: emit(str(data.get("delta") or ""))
+    response = agent.provider.send(agent, token, kind)
+    output = response.get("output") or []
+    items = providers.convert(output if isinstance(output, list) else [output],
+                              agent.provider.name, providers.RESPONSES) or []
+    if any(item.get("type") not in ("message", "reasoning") for item in items):
+        raise TaskError("The model returned a tool request. This task leaves tools disabled.")
+    answer = "".join(block.get("text", "") for item in items if item.get("type") == "message"
+                     for block in item.get("content", []) if block.get("type") == "output_text")
+    if not answer or response.get("refusal"):
+        raise TaskError("The model did not return a text answer.")
+    usage = response.get("usage")
+    if usage:
+        agent.account(response)
+    return {"output": answer[:OUTPUT_LIMIT], "truncated": len(answer) > OUTPUT_LIMIT,
+            "incomplete": response.get("status") == "incomplete", "actual_model": response.get("model"),
+            "usage": {key: agent.meta[key] for key in ("input_tokens", "output_tokens")} if usage else None,
+            "cost_usd": agent.meta["cost_usd"] if usage and agent.meta["cost_known"] else None}
+
+
+class Tasks:
+    def __init__(self) -> None:
+        self.path = auth.home() / "workflows.sqlite3"
+        self.owner = uuid.uuid4().hex
+        self.lock = threading.RLock()
+        self.running: dict[str, tuple[threading.Event, DirectModel | None]] = {}
+
+    @contextmanager
+    def connect(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.close(os.open(self.path, os.O_CREAT | os.O_WRONLY, 0o600))
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version not in (0, 1):
+                    raise TaskError("This task database requires a newer WorkFreeHand version.", 409)
+                db.execute("""CREATE TABLE IF NOT EXISTS tasks (
+                    id TEXT PRIMARY KEY, project TEXT NOT NULL, created REAL NOT NULL,
+                    status TEXT NOT NULL, owner TEXT NOT NULL, title TEXT NOT NULL, source TEXT,
+                    input TEXT NOT NULL, result TEXT NOT NULL)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS task_events (
+                    seq INTEGER PRIMARY KEY, task TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL)""")
+                db.execute("CREATE INDEX IF NOT EXISTS task_events_seq ON task_events(task, seq)")
+                db.execute("CREATE INDEX IF NOT EXISTS tasks_project_created ON tasks(project, created DESC)")
+                if version == 0:
+                    db.execute("PRAGMA user_version = 1")
+                yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def event(db, tid: str, kind: str, data: dict) -> None:
+        db.execute("INSERT INTO task_events(task, kind, data) VALUES (?, ?, ?)", (tid, kind, json.dumps(data)))
+
+    def public(self, row, detail: bool = False) -> dict:
+        status = row["status"]
+        if status in ACTIVE and row["owner"] != self.owner:
+            status = "unconfirmed"
+        return {"id": row["id"], "project": row["project"] or None, "created": row["created"],
+                "title": row["title"], "status": status, "source": row["source"],
+                **({**json.loads(row["input"]), "depth": 1, "result": json.loads(row["result"])} if detail else {})}
+
+    def list(self, project: str | None = None, *, all_projects: bool = False, query: str = "",
+             offset: int = 0, source: str = "") -> list[dict]:
+        if not self.path.exists():
+            return []
+        where = "1" if all_projects else "project = ?"
+        args = [] if all_projects else [project or ""]
+        with self.connect() as db:
+            rows = db.execute(f"SELECT {TASK_SUMMARY} FROM tasks WHERE {where} ORDER BY created DESC", args)
+            items = [self.public(row) for row in rows]
+        matches = [item for item in items if (not source or item["source"] == source)
+                   and query.casefold() in item["title"].casefold()]
+        return matches[offset:offset + 60]
+
+    def sidebar(self) -> dict:
+        groups: dict[str, dict] = {}
+        if not self.path.exists():
+            return groups
+        with self.connect() as db:
+            for row in db.execute(f"SELECT {TASK_SUMMARY} FROM tasks ORDER BY created DESC"):
+                item = self.public(row)
+                group = groups.setdefault(row["project"], {"items": [], "active": 0, "count": 0})
+                group["count"] += 1
+                group["active"] += item["status"] in ACTIVE
+                if len(group["items"]) < 60 or item["status"] in ACTIVE:
+                    group["items"].append(item)
+        return groups
+
+    def detail(self, tid: str, after: int = 0) -> dict:
+        with self.connect() as db:
+            db.execute("BEGIN")
+            row = db.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone()
+            if row is None:
+                raise TaskError("Task not found.", 404)
+            events = db.execute("SELECT seq, kind, data FROM task_events WHERE task = ? AND seq > ? ORDER BY seq",
+                                (tid, after))
+            return {**self.public(row, True), "events": [
+                {"seq": evt["seq"], "kind": evt["kind"], **json.loads(evt["data"])} for evt in events]}
+
+    def start(self, cwd: Path | None, body: dict, *, source: str | None = None) -> dict:
+        tid, goal, executor = body.get("id"), body.get("goal"), body.get("executor")
+        if not isinstance(tid, str) or not re.fullmatch(r"[a-fA-F0-9-]{36}", tid):
+            raise TaskError("Invalid task ID.")
+        if not isinstance(goal, str) or not 0 < len(goal.strip()) <= INPUT_LIMIT:
+            raise TaskError(f"Enter a goal of 1–{INPUT_LIMIT} characters.")
+        if executor not in ("demo", "model") or type(body.get("depth", 1)) is not int or body.get("depth", 1) != 1:
+            raise TaskError("Choose a supported single-layer executor.", 409)
+        connection, model = (body.get("connection"), body.get("model")) if executor == "model" else (None, None)
+        if executor == "model" and (not isinstance(connection, str) or not connections.clean_models([model])):
+            raise TaskError("Choose a connection and model.")
+        data = {"goal": goal.strip(), "executor": executor, "connection": connection, "model": model, "source": source}
+        saved, project = json.dumps(data, sort_keys=True), str(cwd) if cwd else ""
+        with self.lock:
+            with self.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone()
+                if row:
+                    if row["input"] != saved or row["project"] != project:
+                        raise TaskError("This task ID is already in use.", 409)
+                    return self.public(row, True)
+                agent = self.model(tid, connection, model, cwd or Path.home()) if executor == "model" else None
+                db.execute("""INSERT INTO tasks (id, project, created, status, owner, title, source, input, result)
+                              VALUES (?, ?, ?, 'running', ?, ?, ?, ?, '{}')""",
+                           (tid, project, time.time(), self.owner, data["goal"].splitlines()[0][:80], source, saved))
+                self.event(db, tid, "status", {"status": "running"})
+            self.running[tid] = (threading.Event(), agent)
+            worker = threading.Thread(target=self.execute, args=(tid, data), daemon=True)
+            try:
+                worker.start()
+            except RuntimeError:
+                self.finish(tid, "failed", {"error": "The task worker could not start."})
+            return self.detail(tid)
+
+    def model(self, tid: str, connection: str, model: str, cwd: Path) -> DirectModel:
+        try:
+            cfg, _ = connections.session_route(connection, model, cwd)
+        except WorkbenchError as exc:
+            raise TaskError(str(exc), exc.status) from None
+        if cfg.get("provider") not in MODEL_PROVIDERS:
+            raise TaskError("This connection does not support model-only tasks.", 409)
+        if cfg.get("request_extra") or cfg.get("reasoning_effort") == "persistent":
+            raise TaskError("Use a connection without request overrides or persistent reasoning for model-only tasks.")
+        agent = DirectModel(self.path.parent / "task-runs" / tid)
+        agent.cfg.update(cfg, stream=True, cache_keepalive_s=0, stream_idle_timeout_ms=30_000)
+        agent.provider = providers.get(cfg["provider"])
+        return agent
+
+    def execute(self, tid: str, data: dict) -> None:
+        stopped, agent = self.running[tid]
+        output, pending, flushed = 0, [], 0.0
+
+        def emit(text: str, force: bool = False) -> None:
+            nonlocal output, flushed
+            part = text[:max(0, OUTPUT_LIMIT - output)]
+            if part:
+                pending.append(part)
+                output += len(part)
+            if pending and (force or time.monotonic() - flushed >= .1):
+                with self.connect() as db:
+                    self.event(db, tid, "text", {"text": "".join(pending)})
+                pending.clear()
+                flushed = time.monotonic()
+
+        status, result = "completed", {}
+        timer = threading.Timer(180, agent.cancel) if agent else None
+        try:
+            if stopped.is_set():
+                raise Cancelled()
+            if agent:
+                timer.start()
+                result = run_model(agent, data["goal"], emit)
+            else:
+                sample = ("Sample review\n", "No files were read or modified.\n",
+                          "This example verifies task output, progress and cancellation.")
+                for line in sample:
+                    if stopped.wait(.55):
+                        raise Cancelled()
+                    emit(line)
+                result = {"output": "".join(sample)}
+        except Cancelled:
+            status, result = "failed", {"error": "The task timed out."}
+        except (TaskError, auth.NeedLogin) as exc:
+            status = "failed"
+            result = {"error": str(exc) if isinstance(exc, TaskError) else "Connect this model in Settings."}
+        except providers.HTTPStatusError as exc:
+            status, result = "failed", {"error": f"The model service returned HTTP {exc.status}."}
+        except Exception:  # Provider exceptions can include endpoint URLs, payloads and credentials.
+            status, result = "failed", {"error": "The task could not finish. Check the model connection and try again."}
+        finally:
+            if timer:
+                timer.cancel()
+            try:
+                emit("", force=True)
+            finally:
+                self.finish(tid, status, result)
+
+    def finish(self, tid: str, status: str, result: dict) -> None:
+        with self.lock:
+            stopped, _ = self.running[tid]
+            if stopped.is_set():
+                status, result = "stopped", {}
+            with self.connect() as db:
+                db.execute("UPDATE tasks SET status = ?, result = ? WHERE id = ?", (status, json.dumps(result), tid))
+                self.event(db, tid, "status", {"status": status})
+            self.running.pop(tid)
+
+    def stop(self, tid: str) -> dict:
+        with self.lock:
+            entry = self.running.get(tid)
+            if entry and not entry[0].is_set():
+                with self.connect() as db:
+                    db.execute("UPDATE tasks SET status = 'stopping' WHERE id = ?", (tid,))
+                    self.event(db, tid, "status", {"status": "stopping"})
+                stopped, agent = entry
+                stopped.set()
+                if agent:
+                    agent.cancel()
+            return self.detail(tid)
+
+    def close(self) -> None:
+        with self.lock:
+            for stopped, agent in self.running.values():
+                stopped.set()
+                if agent:
+                    agent.cancel()

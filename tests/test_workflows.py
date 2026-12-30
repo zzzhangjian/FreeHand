@@ -1,0 +1,147 @@
+"""Single-layer task lifecycle and provider requests, using offline services."""
+from pathlib import Path
+import threading
+from uuid import uuid4
+
+import pytest
+
+from fake_providers import FakeChat
+from fakes import FakeResponses, call, say
+from freehand import session, workflows
+from repl_driver import wait_until
+import test_server
+
+client = test_server.client
+
+
+def goal(**kwargs):
+    return {"id": str(uuid4()), "goal": "Review this sample change", "executor": "demo", **kwargs}
+
+
+def test_submit_replay_stop_and_background_busy(client):
+    body = goal(cwd=str(client.hub.cwd))
+    path = f"/api/tasks/{body['id']}"
+    status, first = client.request("/api/tasks", body)
+    assert status == 200 and first["depth"] == 1 and first["status"] == "running"
+    assert client.request("/api/tasks", body)[1]["id"] == first["id"]
+    assert client.request("/api/tasks", {**body, "goal": "Different goal"})[0] == 409
+    assert client.request("/api/ping")[1]["busy"]
+    assert client.request("/api/ping?update=1")[1]["update_blocked"] == "work"
+    client.hub.on_shutdown = lambda: pytest.fail("The service shut down while a task was running")
+    assert client.request("/api/shutdown", {"only_if_idle": True})[0] == 409
+    assert client.request(path + "/stop", {})[0] == 200
+    wait_until(lambda: client.request(path)[1]["status"] == "stopped")
+    events = client.request(path)[1]["events"]
+    assert [event["status"] for event in events if event["kind"] == "status"] == ["running", "stopping", "stopped"]
+    assert client.request(path + "?after=" + str(events[-2]["seq"]))[1]["events"] == events[-1:]
+    assert not client.request("/api/ping")[1]["busy"]
+    assert client.request(path + "/stop", {})[1]["status"] == "stopped"
+    assert client.request("/api/tasks", {"depth": 2, **goal()})[0] == 409
+    assert client.request("/api/tasks", goal(), token=False)[0] == 403
+
+
+def test_project_index_and_source_conversation(client, tmp_path):
+    folder = tmp_path / "independent"
+    folder.mkdir()
+    session.set_trust(folder, False)
+    sid = client.request("/api/sessions", {"cwd": str(folder)})[1]["id"]
+    body = goal(cwd=str(folder), source=sid)
+    assert client.request("/api/tasks", {**body, "cwd": str(client.hub.cwd)})[0] == 409
+    assert client.request("/api/tasks", body)[0] == 200
+    groups = client.request("/api/state")[1]["task_groups"]
+    assert groups[str(folder)]["active"] == 1
+    assert groups[str(folder)]["items"][0]["source"] == sid
+    assert client.request(f"/api/tasks?cwd={folder}&source={sid}")[1]["items"][0]["id"] == body["id"]
+    assert client.request("/api/tasks")[1]["items"] == []
+    path = f"/api/tasks/{body['id']}"
+    wait_until(lambda: client.request(path)[1]["status"] == "completed")
+    assert workflows.Tasks().detail(body["id"])["result"]["output"].startswith("Sample review")
+
+
+@pytest.mark.parametrize("service", ["openai", "gemini", "deepseek", "zhipu", "kimi"])
+def test_model_only_uses_the_selected_connection_without_tools(client, service):
+    preset = session.SERVICES[service]
+    fake = FakeResponses([[say("A verified result")]]) if service == "openai" else FakeChat(
+        [{"content": "A verified result"}])
+    config = {"provider": preset["provider"], "api_base": fake.url + "/v1", "auth": "none",
+              "model": preset.get("model") or "gpt-test"}
+    session.write_settings({"connections": {"review": {"config": config, "name": "Review"},
+                                            "default": {"config": {"model": "other"}, "name": "Other"}},
+                            "active_connection": "default", "model": "other"})
+    before = session.settings_path().read_bytes()
+    body = goal(executor="model", connection="review", model=config["model"], no_project=True)
+    try:
+        status, task = client.request("/api/tasks", body)
+        assert status == 200, task
+        path = f"/api/tasks/{body['id']}"
+        wait_until(lambda: client.request(path)[1]["status"] != "running")
+        task = client.request(path)[1]
+        assert task["status"] == "completed", task
+        assert task["result"]["output"] == "A verified result"
+        assert len(fake.requests) == 1
+        wire = fake.requests[0]
+        assert wire["model"] == config["model"] and wire["tools"] == []
+        items = wire.get("input") or wire["messages"]
+        assert [item["role"] for item in items if item["role"] != "system"] == ["user"]
+        assert body["goal"] in str(items[-1])
+        assert session.settings_path().read_bytes() == before
+    finally:
+        fake.close()
+
+
+def test_model_tool_request_is_never_executed(client, tmp_path):
+    marker = tmp_path / "should-not-exist"
+    fake = FakeResponses([[call("bash", 1, command=f"touch {marker}"), say("tool requested")]])
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none"})
+        task = goal(executor="model", connection="current", model="gpt-test")
+        assert client.request("/api/tasks", task)[0] == 200
+        path = f"/api/tasks/{task['id']}"
+        wait_until(lambda: client.request(path)[1]["status"] == "failed")
+        assert "tools disabled" in client.request(path)[1]["result"]["error"]
+        assert len(fake.requests) == 1
+        assert not marker.exists()
+    finally:
+        fake.close()
+
+
+def test_stop_interrupts_a_model_request_waiting_for_headers(client):
+    waiting, release = threading.Event(), threading.Event()
+
+    def respond(_):
+        waiting.set()
+        release.wait(10)
+        return [say("Late reply")]
+
+    fake = FakeResponses([respond])
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none"})
+        task = goal(executor="model", connection="current", model="gpt-test")
+        assert client.request("/api/tasks", task)[0] == 200
+        assert waiting.wait(5)
+        path = f"/api/tasks/{task['id']}"
+        assert workflows.Tasks().detail(task["id"])["status"] == "unconfirmed"
+        assert client.request(path + "/stop", {})[0] == 200
+        wait_until(lambda: client.request(path)[1]["status"] == "stopped", timeout=5)
+        assert not client.request(path)[1]["result"]
+    finally:
+        release.set()
+        fake.close()
+
+
+def test_discovery_reports_only_verified_version_and_missing_tools(client, monkeypatch):
+    monkeypatch.setattr(workflows.shutil, "which", lambda name: "/installed/pi" if name == "pi" else None)
+    called = []
+
+    def version(args, **kwargs):
+        called.append((args, kwargs["cwd"]))
+        output = b"Pi 1.2.3\n" if args[-1] == "--version" else b"--mode --print"
+        return workflows.subprocess.CompletedProcess(args, 0, stdout=output)
+
+    monkeypatch.setattr(workflows.subprocess, "run", version)
+    items = client.request("/api/task-executors/probe", {})[1]["tools"]
+    pi = next(tool for tool in items if tool["id"] == "pi")
+    assert pi["version"] == "1.2.3" and pi["execution"] == "unverified"
+    assert pi["noninteractive"]
+    assert all(tool["status"] == "missing" for tool in items if tool["id"] != "pi")
+    assert called == [(["/installed/pi", "--version"], Path.home()), (["/installed/pi", "--help"], Path.home())]
