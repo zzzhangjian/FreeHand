@@ -107,7 +107,12 @@ function harness(first, installed = false, profile = ["state.json"]) {
     },
     require(name) {
       if (name === "electron") return {
-        app: { isPackaged: true, getVersion: () => "0.2.0", getPath: () => "/unused",
+        app: { isPackaged: true, getVersion: () => "0.2.0",
+          getPath: (key) => key === "appData" ? "/app-data" : h.userData,
+          setName(name) { h.appName = name; }, setPath(key, dir) {
+            assert.equal(key, "userData");
+            h.userData = dir;
+          },
           getLocale: () => 'en', requestSingleInstanceLock: () => false, quit() { if (h.window) h.quit = true; },
           relaunch(opts) { h.relaunch = opts; } },
         Menu: { buildFromTemplate: items => ({ popup({ window }) {
@@ -119,11 +124,11 @@ function harness(first, installed = false, profile = ["state.json"]) {
         ipcMain: { on(key, cb) { handlers[key] = cb; }, handle(key, cb) { handlers[key] = cb; } },
       };
       if (name === "node:fs") return { readdirSync(dir) {
-        assert.equal(dir, '/unused');
+        assert.equal(dir, h.userData);
         if (typeof profile === 'string') throw Object.assign(new Error('profile'), { code: profile });
         return profile;
       }, readFileSync(file) {
-        assert.equal(file, "/unused/state.json");
+        assert.equal(file, path.posix.join(h.userData, "state.json"));
         return JSON.stringify({ session: "#session/s1", automaticUpdates: h.auto, ...h.persisted });
       }, mkdirSync() {}, writeFileSync(file, text, options) {
         if (options?.flag === 'wx' && (h.failState || h.collision)) throw new Error('cannot create');
@@ -186,6 +191,9 @@ function harness(first, installed = false, profile = ["state.json"]) {
     },
   });
   vm.runInContext(source, context, { timeout: 1000 });
+  assert.equal(h.appName, "WorkFreeHand");
+  assert.equal(h.userData, "/app-data/WorkFreeHand");
+  assert.equal(context.process.env.FREEHAND_HOME, "/home/.workfreehand");
   h.frame = (capturePage, executeJavaScript = () => false) => {
     context.setTimeout = setImmediate;
     return context.smokeFrame({ capturePage, executeJavaScript });

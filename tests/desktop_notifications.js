@@ -70,7 +70,7 @@ const screen = {
 };
 
 const app = {
-  isPackaged: true, getPath: () => "/unused",
+  isPackaged: true, getPath: () => "/unused", setName() {}, setPath() {},
   requestSingleInstanceLock: () => false, getLocale: () => "en-US", quit() { quits++; },
   ...(platform === "darwin" ? { dock: { setBadge: (value) => badges.push(value) } } : {}),
 };
@@ -88,7 +88,7 @@ const context = vm.createContext({
       ipcMain: { on: (channel, handler) => listeners.set(channel, handler),
                  handle: (channel, handler) => handlers.set(channel, handler) },
     };
-    if (name === "node:fs") return { readFileSync() { throw new Error("No saved state"); } };
+    if (name === "node:fs") return { mkdirSync() {}, readFileSync() { throw new Error("No saved state"); } };
     if (name === "node:path" || name === "node:os") return require(name);
     if (name === "./package.json") return {};
     if (name === "./recovery") return {};
@@ -261,9 +261,9 @@ checkAttention(0);
   assert.equal(card.isDestroyed(), false, "between notices the window only hides");
 
 if (platform === "win32") {
-  assert.equal(tray?.tip, "Freehand");
+  assert.equal(tray?.tip, "WorkFreeHand");
   assert.equal(tray.icon, window.options.icon);
-  assert.equal(tray.menu.at(-1).label, "Quit Freehand completely");
+  assert.equal(tray.menu.at(-1).label, "Quit WorkFreeHand completely");
   let prevented = 0;
   window.emit("close", { preventDefault() { prevented++; } });
   assert.equal(prevented, 1);
