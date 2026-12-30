@@ -58,6 +58,31 @@ def assert_three_header_icons(page):
                      "&& boxes[2].right <= innerWidth && $('title').getBoundingClientRect().right <= boxes[0].left})()")
 
 
+def test_desktop_workspace_docks_its_sidebar_and_file_panel(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(1200, 800)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.wait_for("document.querySelector('.drawer-tabs .on')?.dataset.panel === 'files'")
+    page.wait_for("getComputedStyle($('drawer')).transform === 'none'")
+    assert page.eval("document.querySelector('.desktop-wordmark').checkVisibility()")
+    assert page.eval("document.title.endsWith('WorkFreeHand')")
+    assert page.eval("""(() => {
+        const side = $('side').getBoundingClientRect();
+        const main = document.querySelector('main').getBoundingClientRect();
+        const drawer = $('drawer').getBoundingClientRect();
+        return !$('side').inert && side.right === main.left && main.right === drawer.left && drawer.right === innerWidth;
+    })()""")
+
+    page.set_viewport(1100, 800)
+    assert page.eval("$('side').inert && $('menu').checkVisibility() && !$('drawer').hidden")
+    page.eval("$('menu').click()")
+    assert page.eval("!$('side').inert && document.querySelector('main').inert")
+    page.eval("$('scrim').click()")
+    assert page.eval("$('side').inert && !$('drawer').hidden && !document.querySelector('main').inert")
+    assert not page.exceptions
+
+
 def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, chrome_page):
     from test_no_project import record
 

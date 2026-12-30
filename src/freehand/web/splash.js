@@ -4,6 +4,7 @@
    A click or a key cuts it short. */
 (function splash() {
   "use strict";
+  if (window.freehandDesktop) return;
   const KEY = "freehand.splashed";
   try {
     if (sessionStorage.getItem(KEY)) return;

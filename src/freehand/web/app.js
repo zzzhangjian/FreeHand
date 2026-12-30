@@ -87,6 +87,7 @@ const activityGlyph = () => {
   return svg;
 };
 const desktop = window.freehandDesktop || null;
+const pageName = desktop ? "WorkFreeHand" : "Freehand";
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const view = {
   cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
@@ -3461,7 +3462,7 @@ function drawTitle() {
   // the open session by its live state: its row is only as fresh as the last overview
   const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
   const unseen = rows.some(unreadRow);
-  document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title} · Freehand` : "Freehand");
+  document.title = (busy ? "● " : unseen ? "✓ " : "") + (st?.title ? `${st.title} · ${pageName}` : pageName);
 }
 
 // The model and the effort of this session. Before there is one: those a session started here would get, or those
@@ -4385,14 +4386,16 @@ const NEEDS_MODEL = "Connect a model to send this. Your message stays here until
 let setupSeen = false;
 function welcome(still = false) {
   const box = el("div", "welcome");
-  const brand = el("div", "welcome-brand");
-  for (const theme of ["light", "dark"]) {
-    const logo = el("img", `on-${theme}`);
-    logo.src = `logo-on-${theme}.svg`;
-    logo.alt = "Freehand";
-    brand.append(logo);
+  if (!desktop) {
+    const brand = el("div", "welcome-brand");
+    for (const theme of ["light", "dark"]) {
+      const logo = el("img", `on-${theme}`);
+      logo.src = `logo-on-${theme}.svg`;
+      logo.alt = "Freehand";
+      brand.append(logo);
+    }
+    box.append(brand);
   }
-  box.append(brand);
   const ready = !view.overview || view.overview.ready;
   if (ready && $("notice").querySelector("[data-needs-model]")) notice("");   // connected: said and done
   if (!ready) {
@@ -4430,13 +4433,15 @@ function welcome(still = false) {
     setupSeen = true;
     return box;
   }
-  const title = el("h2", "welcome-title welcome-tagline");
-  const lettering = el("img");
-  lettering.src = "welcome-tagline.svg";
-  lettering.alt = "Give the model a freehand!";
-  title.append(lettering);
-  box.append(title);
-  if (!still) window.freehandWelcomeMotion?.(box);
+  if (!desktop) {
+    const title = el("h2", "welcome-title welcome-tagline");
+    const lettering = el("img");
+    lettering.src = "welcome-tagline.svg";
+    lettering.alt = "Give the model a freehand!";
+    title.append(lettering);
+    box.append(title);
+    if (!still) window.freehandWelcomeMotion?.(box);
+  }
   if (view.overview) {                                // the next session's project, or its own persistent folder
     const where = el("button", "chip where");
     where.type = "button";
@@ -7711,8 +7716,9 @@ $("new").addEventListener("click", () => {
 // page, opened from the header and closed by a tap beside it. On a window too narrow for three columns the drawer
 // takes the sidebar's place while it is open.
 const app = $("app");
+const workspaceFits = () => innerWidth > (desktop ? 1120 : 1320);
 // over the page: on a phone, and beside the drawer on a window too narrow for three columns
-const sideOver = () => innerWidth <= 1000 || (app.classList.contains("drawer") && innerWidth <= 1320);
+const sideOver = () => innerWidth <= 1000 || (app.classList.contains("drawer") && !workspaceFits());
 function toggleSide() {
   if (sideOver()) app.classList.toggle("nav");
   else {
@@ -8330,6 +8336,9 @@ window.addEventListener("hashchange", () => {
     if (sessionLoad !== initialLoad || view.session) {
       // Navigation may still be loading; startup must not cancel the person's selection.
     } else if (wanted) await openSession(wanted).catch(missing); else clearSession(true);
+    if (desktop && workspaceFits() && !view.drawer && !app.classList.contains("noside")) {
+      await window.freehandPanels?.openPanel("files");
+    }
     // The overview makes the controls usable; a slow settings response must not reset them afterwards.
     const initialNotify = (await api(withCwd("/api/settings")).catch(() => ({ values: {} }))).values.notify;
     if (view.notify === undefined) view.notify = initialNotify;

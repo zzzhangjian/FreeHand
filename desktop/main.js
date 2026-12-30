@@ -3,13 +3,16 @@
 // The shell has no agent logic. It asks the bundled (or development) CLI for the browser interface's server running
 // in the background (`freehand web --background`, which starts one when there is none), and shows its page. The
 // server normally outlives the window. Windows also offers a full quit that stops an idle server. The server
-// ends by itself once idle. Sessions, settings and credentials are the terminal's, in ~/.freehand.
+// ends by itself once idle. WorkFreeHand's sessions and credentials live in its own CLI profile.
 const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell, nativeImage, nativeTheme, screen }
   = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+
+const APP_NAME = "WorkFreeHand";
+app.setName(APP_NAME);
 
 const ICON = path.join(__dirname, "build", "icon.png");
 // macOS draws an icon as it is given, so the Dock's has the margin every Mac icon has; the full one would look large
@@ -268,16 +271,16 @@ function showWindow() {
 }
 
 const chinese = () => app.getLocale().startsWith("zh");
-const quitLabel = () => chinese() ? "完全退出 Freehand" : "Quit Freehand completely";
+const quitLabel = () => chinese() ? `完全退出 ${APP_NAME}` : `Quit ${APP_NAME} completely`;
 
 function createWindowsTray() {
   try {
     tray = new Tray(ICON);
-    tray.setToolTip("Freehand");
+    tray.setToolTip(APP_NAME);
     tray.on("click", showWindow);
     tray.on("balloon-click", showWindow);
     tray.setContextMenu(Menu.buildFromTemplate([
-      { label: chinese() ? "打开 Freehand" : "Open Freehand", click: showWindow },
+      { label: chinese() ? `打开 ${APP_NAME}` : `Open ${APP_NAME}`, click: showWindow },
       { type: "separator" },
       { label: quitLabel(), click: quitFreehand },
     ]));
@@ -304,8 +307,8 @@ async function quitFreehand() {
   let message = zh ? "无法连接本机服务，请稍后重试。" : "Could not reach the local service. Try again shortly.";
   try {
     const health = await callService("/api/ping");
-    message = zh ? "请先结束正在运行的任务并关闭内置终端，再完全退出 Freehand。"
-      : "Finish running tasks and close integrated terminals before quitting Freehand.";
+    message = zh ? `请先结束正在运行的任务并关闭内置终端，再完全退出 ${APP_NAME}。`
+      : `Finish running tasks and close integrated terminals before quitting ${APP_NAME}.`;
     if (health.busy !== false) throw new Error("Service busy");
     message = zh ? "未能保存草稿，请检查草稿后重试。" : "Could not save drafts. Check your drafts and try again.";
     await saveWindowDrafts();
@@ -315,7 +318,7 @@ async function quitFreehand() {
   } catch {
     win.setEnabled(true);
     showWindow();
-    await dialog.showMessageBox(win, { type: "warning", title: "Freehand", message });
+    await dialog.showMessageBox(win, { type: "warning", title: APP_NAME, message });
     quittingFully = false;
     return;
   }
@@ -331,8 +334,8 @@ function createWindow(url) {
     width: bounds.width || 1280, height: bounds.height || 860, x: bounds.x, y: bounds.y, minWidth: 420,
     // shown once the page has drawn its first frame, never as an empty window first; until then, and while it is
     // resized, the window is the colour of the system's appearance
-    minHeight: 480, show: false, title: "Freehand", icon: ICON,
-    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#0f0f11" : "#ffffff",
+    minHeight: 480, show: false, title: APP_NAME, icon: ICON,
+    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#171e1b" : "#fafbf8",
     ...windowChrome(process.platform, nativeTheme?.shouldUseDarkColors),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false,
                       sandbox: true, backgroundThrottling: !SMOKE },
@@ -438,9 +441,9 @@ function createWindow(url) {
       win.hide();
       if (!explainedTray) {
         explainedTray = true;
-        tray.displayBalloon({ title: "Freehand", silent: true, content: chinese()
-          ? "Freehand 仍在后台运行。右键点击托盘图标可完全退出。"
-          : "Freehand is still running. Right-click its tray icon to quit completely." });
+        tray.displayBalloon({ title: APP_NAME, silent: true, content: chinese()
+          ? `${APP_NAME} 仍在后台运行。右键点击托盘图标可完全退出。`
+          : `${APP_NAME} is still running. Right-click its tray icon to quit completely.` });
       }
       return;
     }
@@ -477,7 +480,7 @@ const notices = createNotices({ BrowserWindow, screen, platform: process.platfor
 ipcMain.on("notify", (event, title, body, id, look) => {
   if (!trusted(event) || !win || win.isFocused()) return;
   look = look && typeof look === "object" ? look : {};
-  void notices.show({ title: String(title || "Freehand").slice(0, 200), body: String(body || "").slice(0, 500),
+  void notices.show({ title: String(title || APP_NAME).slice(0, 200), body: String(body || "").slice(0, 500),
                       id: String(id || ""), ok: Boolean(look.ok), dark: Boolean(look.dark),
                       lang: String(look.lang || "en").slice(0, 16) });
 });
@@ -503,6 +506,13 @@ ipcMain.on("taskbar-badge", (event, count, png) => {
 
 // Take the snapshot before Electron adds its lock and Chromium preferences. An absent update key alone
 // is ambiguous: older builds never wrote it for people who kept the default.
+const profile = SMOKE ? fs.mkdtempSync(path.join(os.tmpdir(), "workfreehand-smoke-"))
+  : path.join(app.getPath("appData"), APP_NAME);
+fs.mkdirSync(profile, { recursive: true });
+app.setPath("userData", profile);
+if (SMOKE) process.env.FREEHAND_HOME = path.join(profile, "home");
+else process.env.FREEHAND_HOME ||= path.join(os.homedir(), ".workfreehand");
+
 function emptyProfile() {
   if (DEVELOPMENT || SMOKE) return false;
   try { return fs.readdirSync(app.getPath("userData")).length === 0; }
@@ -520,13 +530,6 @@ function initializeUpdates() {
   } catch { /* Never overwrite an existing profile or infer restart permission after a failed write. */ }
 }
 
-// A check of a build is an app of its own: with the app's folder it would find the open app's lock and quit at once,
-// reporting nothing, as if it had passed (and bring the open app's window forward).
-if (SMOKE) {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "freehand-smoke-"));
-  app.setPath("userData", profile);
-  process.env.FREEHAND_HOME = path.join(profile, "home");
-}
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -609,9 +612,9 @@ async function launchWithRecovery() {
         if (!DEVELOPMENT && !SMOKE) setTimeout(checkIfDue, 15000);
         return;
       } catch (failure) { error = failure.message; }
-    } else error = "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
+    } else error = `The bundled CLI is missing. Reinstall ${APP_NAME}, or choose an existing CLI for development.`;
     if (SMOKE) { app.exit(1); return; }
-    const answer = await dialog.showMessageBox({ type: "error", title: "Freehand recovery",
+    const answer = await dialog.showMessageBox({ type: "error", title: `${APP_NAME} recovery`,
       message: "The local service could not start",
       detail: error + "\n\nConversations and credentials were not removed.",
       buttons: ["Retry", "Choose CLI…", "Open data folder", "Installation help", "Quit"], defaultId: 0, cancelId: 4 });
@@ -620,7 +623,7 @@ async function launchWithRecovery() {
       const chosen = await dialog.showOpenDialog({ title: "Choose the freehand executable", properties: ["openFile"] });
       if (!chosen.canceled && chosen.filePaths[0]) remember({ cli: chosen.filePaths[0] });
     }
-    if (answer.response === 2) await shell.openPath(process.env.FREEHAND_HOME || path.join(os.homedir(), ".freehand"));
+    if (answer.response === 2) await shell.openPath(process.env.FREEHAND_HOME);
     if (answer.response === 3) await dialog.showMessageBox({ type: "info", message: "Development installation",
       detail: "To install from a source checkout, run:\n\n" + INSTALL });
   }

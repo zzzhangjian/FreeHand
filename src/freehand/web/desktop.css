@@ -1,0 +1,71 @@
+/* WorkFreeHand's desktop surfaces and pane layout. The browser uses the upstream layout. */
+:root.desktop {
+  --bg: light-dark(#fafbf8, #171e1b);
+  --side: light-dark(#eff2ec, #111815);
+  --raised: light-dark(#fff, #202a24);
+  --hair: light-dark(#d9e0d7, #303e35);
+  --faint: light-dark(#606c63, #9ca9a0);
+  --accent: light-dark(#27604a, #87d5ad);
+  --workspace-selection: light-dark(#dcebe2, #263f32);
+  --workspace-toolbar-height: 52px;
+}
+
+.desktop-wordmark { display: none; }
+.desktop .brand .logo > img { display: none; }
+.desktop .desktop-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: var(--text-l);
+  font-weight: 650;
+  line-height: 1.35;
+}
+.desktop-wordmark > span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-s);
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.desktop #app { --drawer-width: 360px; }
+.desktop #head,
+.desktop #drawer > header {
+  min-height: var(--workspace-toolbar-height);
+  border-bottom: 1px solid var(--hair);
+}
+.desktop #drawer { background: var(--side); }
+.desktop #drawer > header > .drawer-tabs {
+  gap: 4px;
+  padding: 0;
+  background: none;
+}
+.desktop .drawer-tabs button.on {
+  background: var(--workspace-selection);
+  box-shadow: none;
+}
+.desktop #composer { background: var(--raised); }
+
+/* The sidebar becomes an overlay below this width. Keep in sync with workspaceFits() in app.js. */
+@media (1120px < width <= 1320px) {
+  .desktop #app.drawer:not(.noside) {
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr)
+      minmax(340px, min(var(--drawer-width), calc(100vw - var(--sidebar-width) - 350px)));
+  }
+  .desktop #app.drawer #side {
+    position: relative;
+    inset: auto;
+    width: auto;
+    z-index: auto;
+    transform: none;
+    box-shadow: none;
+  }
+  .desktop #app.drawer.noside #side,
+  .desktop #app.drawer:not(.noside) #menu,
+  .desktop #app.drawer.nav #scrim { display: none; }
+  .desktop #app.drawer .resize-side { display: block; }
+  .desktop.mac #app.drawer:not(.noside) #head { padding-left: 24px; }
+}

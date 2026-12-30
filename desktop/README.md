@@ -1,15 +1,17 @@
-# Freehand desktop
+# WorkFreeHand desktop
 
-A window around `freehand web`. The Electron shell has no agent logic: released builds include the CLI, while a
-development checkout prefers its own `.venv` CLI, then an installed `freehand`. It asks for the background server
-(`freehand web --background`, which starts one when there
-is none) and shows its page. Sessions, settings and credentials are the ones the terminal uses (`~/.freehand`), so
-a session started in one can be continued in the other.
+WorkFreeHand is a desktop development build of Freehand. It uses the existing Electron shell and local Freehand
+service. Wide windows show project navigation, the conversation, and the file panel side by side. At narrower
+widths the sidebar can open over the conversation.
 
-On Windows, closing the window hides it in the system tray and keeps the service running. **Quit Freehand completely**
+The desktop app uses `~/.workfreehand` for its sessions, settings and credentials. Set
+`FREEHAND_HOME="$HOME/.workfreehand"` when using the CLI with the same profile. A source checkout prefers its own
+`.venv` CLI, then an installed `freehand`.
+
+On Windows, closing the window hides it in the system tray and keeps the service running. **Quit WorkFreeHand completely**
 from the tray or Settings → About (also Ctrl+Q) saves drafts and stops the service and app when no tasks or integrated
 terminals are running. On other platforms, quitting the app leaves running turns running, and opening it again shows
-them where they are. The server is found through `~/.freehand/web.json` (address and token, readable by your
+them where they are. The server is found through `~/.workfreehand/web.json` (address and token, readable by your
 account only), ends by itself after ten minutes with nothing running and no window open, and is replaced by the
 next start when Freehand was updated, unless something is running in it.
 
@@ -20,7 +22,7 @@ desktop app (Electron)  ──asks──▶  freehand web --background  ──�
 ```
 
 The app starts in **No project** when no folder was selected before. Each new session then gets a persistent
-working directory under `~/.freehand/workspaces/`; reopening a session keeps its files. Select a project or
+working directory under `~/.workfreehand/workspaces/`. Reopening a session keeps its files. Select a project or
 **No project** in the sidebar to switch. The selection is remembered across app restarts.
 
 Local Markdown file links in replies open in the default application. The adjacent `⋯` or right-click menu
@@ -58,11 +60,12 @@ sessions and credentials in `~/.freehand`.
 
 ## Run from source
 
-Needs Node 22.12 or later and `freehand` installed (`freehand --version` works in a terminal).
+From the repository root, with uv, Python 3.12 and Node 22.12 or later:
 
 ```bash
+uv sync --locked --extra dev --python 3.12
 cd desktop
-npm install
+npm ci
 npm start          # FREEHAND_BIN=/path/to/freehand npm start   uses a particular build
 npm run smoke      # loads the page in a hidden window, prints one JSON line about it, quits
 ```
@@ -78,11 +81,11 @@ Python/backend edits take effect when the service can restart after its running 
 ## Build the app
 
 ```bash
-npm run app        # desktop/dist/mac-arm64/Freehand.app (or the unpacked app for your system); no installer
+npm run app        # desktop/dist/mac-arm64/WorkFreeHand.app (or the unpacked app for your system)
 ```
 
-`npm run app` is a development build: macOS uses an ad-hoc signature with hardened runtime disabled so Electron's
-frameworks can load without a Developer ID team. Do not distribute this build as a signed release.
+`npm run app` creates a local development build. macOS uses an ad-hoc signature so Electron's frameworks can
+load without a Developer ID team. The installer and update documentation below describes the upstream release setup.
 A reply that finishes while the app is in the background is announced by Freehand's own card in the top right
 corner (`notice.js`, `notice.html`), not a system notification: macOS delivers none to a build without an Apple
 team signature. A click on the card opens its session. These cards are on by default. Turn them off under
