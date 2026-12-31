@@ -146,3 +146,60 @@ def test_custom_review_needs_manual_approval(client):
         assert not fake.requests
     finally:
         fake.close()
+
+
+def condition_tree(text):
+    return {"added": [
+        {"id": "extra1", "role": "Check", "parent": "lead", "kind": "condition", "contains": text},
+        {"id": "extra2", "role": "Matched route", "parent": "lead", "gate": "extra1", "when": True},
+        {"id": "extra3", "role": "Other route", "parent": "lead", "gate": "extra1", "when": False},
+        {"id": "extra4", "role": "Merge", "parent": "lead", "kind": "join"},
+    ], "dependencies": {"extra4": ["extra2", "extra3"]}}
+
+
+def test_conditional_dispatch_and_join(client):
+    for source, text, branch in [(None, "Deliver", "extra2"), ("first", "Deliver", "extra3"),
+                                 ("first", "report", "extra2")]:
+        tree = condition_tree(text)
+        if source:
+            tree["dependencies"]["extra1"] = [source]
+        fake = responses(PLAN, "report", "report", "report", ACCEPT)
+        try:
+            task = finish(client, start(client, fake, "task-division", tree=tree, approval="full"))
+            assert task["status"] == "completed", task["result"]
+            events = {event["node"]: event for event in task["events"] if event["kind"] == "node"}
+            assert events[branch]["status"] == "completed"
+            assert events["extra3" if branch == "extra2" else "extra2"]["status"] == "skipped"
+            assert json.loads(events["extra4"]["result"]["output"]) == [branch]
+            assert len(fake.requests) == 5
+        finally:
+            fake.close()
+
+
+def test_control_node_validation(client):
+    for change in [{"contains": ""}, {"kind": "script"}, {"parent": "first"}]:
+        tree = condition_tree("text")
+        tree["added"][0].update(change)
+        assert client.request(PATH, dict(name="Invalid", template="task-division", version=1, tree=tree))[0] == 400
+    for key, deps in [("extra4", ["first", "first"]), ("extra1", ["extra2"])]:
+        tree = condition_tree("text")
+        tree["dependencies"][key] = deps
+        assert client.request(PATH, dict(name="Invalid", template="task-division", version=1, tree=tree))[0] == 400
+
+
+def test_failed_branch_blocks_join_until_retry(client):
+    from test_workflow_recovery import approve, retry
+
+    fake = responses(PLAN, "one", "two", " ", "retried", ACCEPT)
+    try:
+        failed = finish(client, start(client, fake, "task-division", approval="full",
+                                      tree=condition_tree("Deliver"), limits={"parallel": 1}))
+        assert failed["status"] == "failed"
+        states = {evt["node"]: evt["status"] for evt in failed["events"] if evt["kind"] == "node"}
+        assert states["extra2"] == "failed" and states["extra3"] == "skipped" and states["extra4"] == "blocked"
+        result = approve(client, retry(client, failed))
+        assert result["status"] == "completed", result["result"]
+        assert len(fake.requests) == 6
+        assert "retried" in str(fake.requests[-1]["input"])
+    finally:
+        fake.close()

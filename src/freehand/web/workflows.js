@@ -158,6 +158,7 @@
   const draftKey = (project, source) => `workfreehand.draft:${JSON.stringify([project, source])}`;
   const templateRef = (template) => ({ template: template.id, version: template.version });
   const localized = (item, key) => document.documentElement.lang === "zh-CN" ? item[`${key}_zh`] : item[key];
+  const branchLabel = (node, role) => node.gate ? (node.when ? "✓ " : "✕ ") + role : role;
   const favoritesKey = "freehand.workflowFavorites";
 
   function hierarchy(plan, node, element) {
@@ -174,12 +175,16 @@
     const list = el("ol", "workflow-template-nodes");
     const roles = new Map(template.nodes.map((node) => [node.id, localized(node, "role")]));
     for (const node of template.nodes) {
-      const line = el("li", "raw", roles.get(node.id));
+      const line = el("li", "raw", branchLabel(node, roles.get(node.id)));
+      if (node.kind === "condition") {
+        const source = node.dependencies.length ? tr("Dependencies") : tr("Task goal");
+        line.append(" · " + source + " · " + tr("Contains") + " “" + node.contains + "”");
+      }
       hierarchy(template, node, line);
       if (node.dependencies.length) {
         line.append(el("small", "muted raw", ` ← ${node.dependencies.map((id) => roles.get(id)).join(", ")}`));
       }
-      if (bindings?.[node.id]) line.append(el("div", "muted raw", routeLabel(bindings[node.id])));
+      if (!node.kind && bindings?.[node.id]) line.append(el("div", "muted raw", routeLabel(bindings[node.id])));
       list.append(line);
     }
     return list;
@@ -217,6 +222,8 @@
       positions.set(n.id, { x, y });
       const box = edit ? edit(n) : el("span", "raw", label(n));
       box.classList.add("flow-node");
+      if (n.kind) box.dataset.kind = n.kind;
+      if (n.gate) box.dataset.outcome = String(n.when);
       box.classList.toggle("flow-lead", n.id === "lead");
       box.title = label(n);
       Object.assign(box.style, { left: x / width * 100 + "%", top: y / height * 100 + "%",
@@ -361,7 +368,12 @@
       route(); paint();
       if (added) fit();
     }
-    return { viewport, tools, mount, fit, save: id => keep(storage(id), Object.fromEntries(positions)) };
+    const point = event => {
+      const rect = viewport.getBoundingClientRect();
+      return { x: (event.clientX - rect.left - x) / zoom, y: (event.clientY - rect.top - y) / zoom };
+    };
+    return { viewport, tools, mount, fit, point, place: (id, p) => positions.set(id, p),
+      save: id => keep(storage(id), Object.fromEntries(positions)) };
   }
 
   function treeEditor(template, form, controls, disclosure) {
@@ -372,15 +384,75 @@
     const edges = tree.dependencies;
     const all = () => [...core, ...tree.added];
     const find = id => all().find(n => n.id === id);
-    const label = n => core.includes(n) ? localized(n, "role") : n.role;
+    const label = n => core.includes(n) ? localized(n, "role") : branchLabel(n, n.role);
     const depth = n => n.parent ? depth(find(n.parent)) + 1 : 1;
-    const fixed = n => [...(n.base_dependencies || n.dependencies || []),
+    const fixed = n => [...(n.gate ? [n.gate] : []), ...(n.base_dependencies || n.dependencies || []),
       ...tree.added.filter(child => child.parent === n.id).map(child => child.id)];
     const deps = n => [...new Set([...fixed(n), ...(edges[n.id] || [])])];
     function needs(n, id) {
       return n.id === id || deps(n).some(key => needs(find(key), id));
     }
     let selected = "lead", canvas = null;
+    const palette = el("aside", "designer-palette");
+    palette.append(el("strong", "", tr("Components")));
+    let component;
+    const counts = { task: 1, condition: 3, parallel: 2, join: 1 };
+    const captions = { task: "New task", condition: "Condition", parallel: "Parallel", join: "Join" };
+    const symbols = { task: "□", condition: "◇", parallel: "⑂", join: "⋈" };
+    const available = kind => all().length + counts[kind] <= (controls.nodes?.valueAsNumber ?? 8);
+    function insert(kind, point) {
+      if (!available(kind)) return;
+      const inputs = all().filter(n => n.parent && !n.kind).slice(-2).map(n => n.id);
+      const create = (role, data, dx = 0, dy = 0) => {
+        const id = Array.from({ length: 8 }, (_, i) => "extra" + (i + 1)).find(k => !find(k));
+        tree.added.push({ id, role, parent: "lead", ...data });
+        if (point) canvas.place(id, { x: point.x + dx, y: point.y + dy });
+        return id;
+      };
+      const name = tr(captions[kind]);
+      if (kind === "condition") {
+        selected = create(name, { kind, contains: "" });
+        for (const when of [true, false]) {
+          create(tr("New task") + (when ? " A" : " B"), { gate: selected, when }, 175, when ? -46 : 46);
+        }
+      } else if (kind === "parallel") {
+        selected = create(name + " A", {}, 0, -46);
+        create(name + " B", {}, 0, 46);
+      } else if (kind === "join") {
+        selected = create(name, { kind });
+        edges[selected] = inputs;
+      } else selected = create(name, {});
+      draw();
+      inspector.querySelector("input[type=text]")?.select();
+    }
+    for (const kind of Object.keys(counts)) {
+      const item = button(tr(captions[kind]), () => insert(kind), "btn");
+      item.dataset.component = kind;
+      item.prepend(el("span", "", symbols[kind]));
+      item.draggable = true;
+      item.ondragstart = event => {
+        component = kind;
+        event.dataTransfer.setData("application/x-flow-component", kind);
+        event.dataTransfer.effectAllowed = "copy";
+      };
+      item.ondragend = () => { component = null; };
+      palette.append(item);
+    }
+    function connectPalette() {
+      canvas.viewport.ondragover = event => {
+        if (!component) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      };
+      canvas.viewport.ondrop = event => {
+        if (!component) return;
+        event.preventDefault();
+        event.stopPropagation();
+        insert(component, canvas.point(event));
+        component = null;
+      };
+    }
+
     function centerNode() {
       if (canvas) return;
       const board = outline.querySelector(".flow-board");
@@ -390,6 +462,12 @@
     }
     function draw() {
       const nodes = all(), node = find(selected);
+      const limit = controls.nodes?.valueAsNumber ?? 8;
+      for (const item of palette.querySelectorAll("button")) {
+        const count = counts[item.dataset.component];
+        item.title = tr("Node limit") + " · " + nodes.length + " + " + count + " / " + limit;
+        item.disabled = !available(item.dataset.component);
+      }
       const maxDepth = controls.depth?.valueAsNumber ?? 3;
       const full = nodes.length >= (controls.nodes?.valueAsNumber ?? 8);
       title.textContent = tr("$1 levels · $2 nodes", Math.max(...nodes.map(depth)), nodes.length);
@@ -445,12 +523,13 @@
         inspector.querySelector("input[type=text]").select();
       }
       const child = button(tr("Add child"), () => add(node.id, false));
-      child.disabled = full || depth(node) >= maxDepth;
+      child.disabled = full || depth(node) >= maxDepth || Boolean(node.kind || node.gate);
       actions.append(child);
       if (node.parent) {
         const sibling = button(tr("Add sibling"), () => add(node.parent, false));
         const copy = button(tr("Copy"), () => add(node.parent, true));
-        sibling.disabled = copy.disabled = full;
+        sibling.disabled = full;
+        copy.disabled = full || Boolean(node.kind || node.gate);
         actions.append(sibling, copy);
       }
       if (!core.includes(node)) {
@@ -459,11 +538,12 @@
         role.setAttribute("aria-label", tr("Task goal"));
         role.oninput = () => {
           node.role = role.value;
-          current.title = node.role;
-          current.querySelector("strong").textContent = node.role;
+          current.title = label(node);
+          current.querySelector("strong").textContent = label(node);
         };
         const height = n => 1 + Math.max(0, ...nodes.filter(c => c.parent === n.id).map(height));
         for (const candidate of nodes) {
+          if (candidate.kind || candidate.gate) continue;
           if (candidate.id !== node.parent &&
               (needs(node, candidate.id) || depth(candidate) + height(node) > maxDepth)) continue;
           parent.append(new Option(label(candidate), candidate.id));
@@ -473,15 +553,26 @@
         parent.onchange = () => { node.parent = parent.value; draw(); };
         const field = el("label", "", tr("Parent task"));
         field.append(parent);
-        inspector.append(role, field);
+        if (node.kind === "condition") {
+          const match = el("input");
+          Object.assign(match, { type: "text", name: "contains", maxLength: 200, required: true,
+            value: node.contains });
+          match.oninput = () => { node.contains = match.value; };
+          const rule = el("label", "", tr("Contains"));
+          rule.append(match);
+          inspector.append(rule, el("small", "muted", deps(node).length ? tr("Dependencies") : tr("Task goal")));
+        }
+        inspector.append(role);
+        if (!node.kind && !node.gate) inspector.append(field);
         const remove = button(tr("Remove"), () => {
-          tree.added.splice(tree.added.indexOf(node), 1);
-          delete edges[node.id];
-          for (const key of Object.keys(edges)) edges[key] = edges[key].filter(id => id !== node.id);
+          const removed = new Set(nodes.filter(n => n.id === node.id || n.gate === node.id).map(n => n.id));
+          tree.added = tree.added.filter(n => !removed.has(n.id));
+          for (const id of removed) delete edges[id];
+          for (const key of Object.keys(edges)) edges[key] = edges[key].filter(id => !removed.has(id));
           selected = node.parent;
           draw();
         });
-        remove.disabled = nodes.some(c => c.parent === node.id);
+        remove.disabled = Boolean(node.gate) || nodes.some(c => c.parent === node.id);
         actions.append(remove);
       }
       const list = el("fieldset", "workflow-dependencies");
@@ -511,10 +602,19 @@
     if (controls.depth) controls.depth.onchange = controls.nodes.onchange = draw;
     draw();
     const read = () => {
+      for (const n of tree.added) {
+        if (n.kind === "condition" && !n.contains.trim()) throw new Error(tr("Contains"));
+        if (n.kind === "join" && deps(n).length < 2) throw new Error(tr("Join") + " · " + tr("Dependencies") + " ≥ 2");
+      }
       for (const key of Object.keys(edges)) if (!edges[key].length) delete edges[key];
       return tree.added.length || Object.keys(edges).length || template.tree ? { tree } : {};
     };
-    read.show = value => { canvas = value; draw(); };
+    read.palette = palette;
+    read.show = value => {
+      canvas = value;
+      if (canvas) connectPalette();
+      draw();
+    };
     return read;
   }
 
@@ -573,7 +673,7 @@
         dialog.setAttribute("aria-label", tr("Workflow designer"));
         const header = el("header");
         header.append(el("strong", "raw", localized(template, "name")), canvas.tools, button(tr("Close"), done));
-        dialog.append(header, canvas.viewport, form);
+        dialog.append(header, edits.palette, canvas.viewport, form);
         edits.show(canvas);
         requestAnimationFrame(canvas.fit);
       }, "workflow-designer");
@@ -648,7 +748,7 @@
         const suffix = template.preset ? " · " + scope + " · v" + template.revision : "";
         const summary = el("summary", "flow-card");
         const name = el("strong", "raw", localized(template, "name") + suffix);
-        const preview = flowGraph(template.nodes, n => n.dependencies, n => localized(n, "role"));
+        const preview = flowGraph(template.nodes, n => n.dependencies, n => branchLabel(n, localized(n, "role")));
         const info = tr("$1 levels · $2 nodes", template.max_depth, template.nodes.length);
         summary.append(name, preview, el("small", "muted", (position < 0 ? "" : "★ · ") + info));
         item.append(summary, el("p", "muted raw", localized(template, "example")),
@@ -865,7 +965,7 @@
         control.name = key;
         control.append(new Option(tr("Default"), ""));
         for (const node of plan.nodes) {
-          control.append(new Option(localized(node, "role"), node.id));
+          if (!node.kind) control.append(new Option(branchLabel(node, localized(node, "role")), node.id));
         }
         control.value = saved?.[key]?.[role] || "";
         row.append(field(tr(routingLabels[key]), control));
@@ -896,6 +996,7 @@
     const container = el("section", "workflow-review-nodes");
     const controls = new Map();
     for (const node of plan.nodes) {
+      if (node.kind) continue;
       const lead = node.id === "lead";
       const saved = initial.bindings?.[node.id] || (lead ? initial : {});
       const row = el("fieldset", "workflow-template workflow-route");
@@ -938,7 +1039,7 @@
       if (wanted && saved.executor === mode.value && saved.model != null) model.value = saved.model;
       mode.addEventListener("change", update);
       profile.addEventListener("change", update);
-      row.append(el("legend", "raw", localized(node, "role")), mode, connectionField, modelField);
+      row.append(el("legend", "raw", branchLabel(node, localized(node, "role"))), mode, connectionField, modelField);
       if (plan.id === "task-division" && !lead && !node.custom) {
         const check = el("input");
         check.type = "checkbox";
@@ -1353,7 +1454,7 @@
     });
     let addNode;
     const nodeStatus = { ...labels, waiting: "Waiting for subtask",
-      pending: "Awaiting dependencies", blocked: "Blocked" };
+      pending: "Awaiting dependencies", blocked: "Blocked", skipped: "Skipped" };
     materials.hidden = true;
     materials.append(el("summary", "", "Materials"), materialText);
     const toolStatus = el("p", "muted workflow-tool");
@@ -1651,12 +1752,12 @@
           const details = el("details", "workflow-template"), title = el("summary", "raw");
           const content = el("pre", "workflow-preview-text raw");
           const state = task.status === "stopped" ? nodeStatus.stopped : nodeStatus.pending;
-          const role = localized(node, "role");
+          const role = branchLabel(node, localized(node, "role"));
           title.textContent = role + " · " + tr(state);
           hierarchy(task.workflow, node, details);
           details.dataset.node = node.id;
           details.append(title);
-          if (task.bindings) {
+          if (task.bindings && !node.kind) {
             const assignment = routeLabel(node.binding || task.bindings[node.id]);
             details.append(el("p", "muted raw workflow-assignment", assignment));
           }
@@ -1709,6 +1810,10 @@
           const usage = result.usage;
           const decision = result.decision;
           let report = evt.status === "waiting" ? null : result.output;
+          if (result.phase === "condition") report = (result.matched ? "✓ " : "✕ ") + tr("Condition");
+          if (result.phase === "join") {
+            report = tr("Join") + " · " + JSON.parse(result.output).map(key => nodeRows.get(key)?.role).join(", ");
+          }
           if (decision?.revise) {
             const names = [decision.revise].flat().map(key => nodeRows.get(key)?.role).join(", ");
             report = [tr("Review feedback"), names, decision.feedback].join(" · ");
@@ -1750,7 +1855,7 @@
         for (const row of nodeRows.values()) {
           row.option.textContent = row.title.textContent;
           row.details.dataset.status = row.state;
-          if (row.state === "completed") done++;
+          if (["completed", "skipped"].includes(row.state)) done++;
         }
         meter.value = done;
         count.textContent = done + " / " + nodeRows.size;

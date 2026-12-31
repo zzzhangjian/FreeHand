@@ -237,7 +237,8 @@ class PlanRun:
                 return "child", ("Complete only this delegated subtask. Do not delegate further."), {
                     "assignment": focus[key], "parent_assignment": focus[self.children[key]]}
 
-            evidence = {dep: results[dep]["output"] for dep in self.inputs(key)}
+            evidence = {dep: results[dep]["output"] for dep in self.inputs(key)
+                        if results[dep]["status"] != "skipped"}
             for dep in list(evidence):
                 if nodes[dep].get("custom"):
                     evidence[dep] = {"assignment": nodes[dep]["role"], "output": evidence[dep]}
@@ -353,8 +354,19 @@ class PlanRun:
                         record(key, "stopped")
                     elif any(dep not in results for dep in deps):
                         continue
-                    elif any(results[dep]["status"] != "completed" for dep in deps):
+                    elif any(results[dep]["status"] not in ("completed", "skipped") for dep in deps):
                         record(key, "blocked")
+                    elif node.get("kind") == "join":
+                        active = [dep for dep in deps if results[dep]["status"] == "completed"]
+                        record(key, "completed", phase="join", output=json.dumps(active))
+                    elif node.get("custom") and any(results[dep]["status"] == "skipped" for dep in deps):
+                        record(key, "skipped")
+                    elif node.get("kind") == "condition":
+                        inputs = [results[dep]["output"] for dep in deps] or [self.routing.data["goal"]]
+                        matched = any(node["contains"] in text for text in inputs)
+                        record(key, "completed", phase="condition", matched=matched, output=json.dumps(matched))
+                    elif "gate" in node and results[node["gate"]]["matched"] != node["when"]:
+                        record(key, "skipped")
                     elif len(running) < self.limits["parallel"]:
                         if (key == "implement" and self.kind == "feature-delivery"
                                 and (revision or "implement" not in focus)):

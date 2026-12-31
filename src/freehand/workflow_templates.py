@@ -161,24 +161,51 @@ def extend_tree(plan, tree):
     for item in nodes:
         item["base_dependencies"] = item["dependencies"].copy()
     for item in added:
-        if not isinstance(item, dict) or set(item) != {"id", "role", "parent"}:
+        if not isinstance(item, dict) or not {"id", "role", "parent"} <= item.keys():
             raise TaskError("Invalid custom node.")
         key, role, parent = item["id"], item["role"], item["parent"]
         if (not isinstance(key, str) or not re.fullmatch(r"extra[1-8]", key) or key in indexed
                 or not isinstance(parent, str) or not isinstance(role, str) or not role.strip()
                 or len(role) > 200 or not role.isprintable()):
             raise TaskError("Invalid custom node ID, parent or role.")
-        indexed[key] = {**node(key, role, role, parent), "custom": True}
+        extra = {k: v for k, v in item.items() if k not in ("id", "role", "parent")}
+        if extra:
+            if extra.get("kind") == "condition" and set(extra) == {"kind", "contains"}:
+                text = extra["contains"]
+                if not isinstance(text, str) or not text.strip() or len(text) > 200 or not text.isprintable():
+                    raise TaskError("Enter a condition of 1–200 printable characters.")
+            elif set(extra) == {"gate", "when"}:
+                if not isinstance(extra["gate"], str) or type(extra["when"]) is not bool:
+                    raise TaskError("Invalid conditional branch.")
+            elif extra != {"kind": "join"}:
+                raise TaskError("Invalid control node.")
+            if parent != "lead":
+                raise TaskError("Control nodes and conditional branches must belong to the lead.")
+        indexed[key] = {**node(key, role, role, parent), "custom": True, **extra}
     for item in added:
         if item["parent"] not in indexed:
             raise TaskError("The plan references a missing parent.")
-        indexed[item["parent"]]["dependencies"].append(item["id"])
+        parent = indexed[item["parent"]]
+        if parent.get("kind") or "gate" in parent:
+            raise TaskError("Control nodes and conditional branches cannot own subtasks.")
+        parent["dependencies"].append(item["id"])
+        if "gate" in item:
+            if indexed.get(item["gate"], {}).get("kind") != "condition":
+                raise TaskError("Invalid condition reference.")
+            indexed[item["id"]]["dependencies"].append(item["gate"])
     for key, deps in edges.items():
         if (key not in indexed or not isinstance(deps, list) or len(deps) > 8
                 or any(not isinstance(dep, str) or dep not in indexed for dep in deps)):
             raise TaskError("Invalid dependency reference.")
         current = indexed[key]["dependencies"]
         indexed[key]["dependencies"] = list(dict.fromkeys(current + deps))
+    for item in indexed.values():
+        if item.get("kind") == "join" and len(item["dependencies"]) < 2:
+            raise TaskError("A join needs at least two distinct inputs.")
+        if item.get("kind") == "condition":
+            choices = {branch["when"] for branch in added if branch.get("gate") == item["id"]}
+            if choices != {True, False}:
+                raise TaskError("A condition requires both outcomes.")
     validate_plan(list(indexed.values()), 3, required=set(indexed))
     ordered = []
 

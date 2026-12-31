@@ -431,3 +431,28 @@ def test_delegation_permission_and_worker_claims_do_not_count_as_dispatches(clie
         assert '"delegation_count": 0' in str(fake.requests[-1]["input"])
     finally:
         fake.close()
+
+
+def test_designer_parallel_pair_waits_for_both_before_join(client):
+    barrier = threading.Barrier(2)
+
+    def branch(request):
+        barrier.wait(timeout=5)
+        return [say("A complete" if "Assignment: Alpha" in str(request["input"]) else "B complete")]
+
+    tree = {"added": [{"id": "extra1", "role": "Alpha", "parent": "lead"},
+                      {"id": "extra2", "role": "Beta", "parent": "lead"},
+                      {"id": "extra3", "role": "Merge", "parent": "lead", "kind": "join"}],
+            "dependencies": {"extra1": ["first", "second"], "extra2": ["first", "second"],
+                             "extra3": ["extra1", "extra2"]}}
+    fake = FakeResponses([[say('{"first":"read","second":"check"}')], [say("one")], [say("two")],
+                          branch, branch, [say(ACCEPT)]])
+    try:
+        task = finish(client, start(client, fake, "task-division", approval="full", tree=tree))
+        assert task["status"] == "completed", task["result"]
+        assert len(fake.requests) == 6
+        assert all(text in str(fake.requests[-1]["input"]) for text in ("A complete", "B complete"))
+        done = [e["node"] for e in task["events"] if e["kind"] == "node" and e["status"] == "completed"]
+        assert done[-2:] == ["extra3", "lead"]
+    finally:
+        fake.close()

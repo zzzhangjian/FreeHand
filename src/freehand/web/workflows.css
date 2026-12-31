@@ -134,7 +134,7 @@
 .flow-board .flow-target { outline: 2px dashed var(--accent); }
 
 dialog.workflow-designer[open] {
-  display: grid; grid-template-columns: minmax(0, 1fr) clamp(260px, 25vw, 330px);
+  display: grid; grid-template-columns: clamp(136px, 15vw, 192px) minmax(0, 1fr) clamp(260px, 25vw, 330px);
   grid-template-rows: auto minmax(0, 1fr); width: 96vw; height: 94vh; max-width: none; max-height: none;
   padding: 0; overflow: hidden;
 }
@@ -159,7 +159,20 @@ dialog.workflow-designer[open] {
 .designer-viewport .flow-node[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: 2px; }
 .flow-port { position: absolute; top: 50%; right: -7px; transform: translateY(-50%); width: 14px; height: 14px;
   border: 2px solid var(--raised); background: var(--accent); border-radius: 50%; cursor: crosshair; }
-@media (max-width: 680px) {
-  dialog.workflow-designer[open] { grid-template-columns: 1fr; grid-template-rows: auto 1fr 38%; }
+@media (max-width: 850px) {
+  dialog.workflow-designer[open] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr 38%; }
+  .workflow-designer .designer-palette { flex-direction: row; overflow-x: auto; padding: 6px; }
+  .designer-palette > strong { display: none; }
   .workflow-designer > form { border-left: 0; border-top: 1px solid var(--hair); }
 }
+.designer-palette { display: flex; flex-direction: column; gap: 8px; padding: 14px 10px;
+  overflow: auto; border-right: 1px solid var(--hair); }
+.designer-palette strong { font-size: var(--text-m); margin: 4px 0 8px; }
+.designer-palette .btn { justify-content: flex-start; height: auto; padding: 10px 8px; white-space: normal;
+  overflow-wrap: anywhere; text-align: start; gap: 8px; flex: none; }
+.designer-palette .btn:enabled { cursor: grab; }
+.designer-palette .btn span { font-size: var(--text-xl); color: var(--accent); }
+.flow-node[data-kind=condition] { border-color: var(--amber); color: var(--amber); }
+.flow-node[data-kind=join] { border-color: var(--violet); color: var(--violet); }
+.flow-node[data-outcome=true] { border-left: 4px solid var(--ok); }
+.flow-node[data-outcome=false] { border-left: 4px solid var(--amber); }

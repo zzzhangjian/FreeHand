@@ -1590,3 +1590,47 @@ def test_desktop_workflow_designer_pan_zoom_and_save_layout(client, chrome_page)
     click_control(page, ".designer-tools button:last-child")
     assert page.eval("firstNode().style.left") == old
     assert not page.exceptions
+
+
+def test_desktop_designer_component_palette(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(1360, 830)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('en'); void openSettings('workflows')")
+    page.wait_for("Boolean(document.querySelector('.open-designer'))")
+    page.eval("""const designerCard = document.querySelector('[data-template=task-division]');
+        designerCard.open = true;
+        designerCard.querySelector('.open-designer').click()""")
+    page.wait_for("document.querySelector('.workflow-designer[open]')?.getAnimations().length === 0")
+    page.eval("""const studio = document.querySelector('.workflow-designer');
+        const canvas = studio.querySelector('.designer-viewport');
+        const palette = kind => studio.querySelector('[data-component=' + kind + ']');
+        const dropComponent = kind => {
+            const dataTransfer = new DataTransfer(), rect = canvas.getBoundingClientRect();
+            palette(kind).dispatchEvent(new DragEvent('dragstart', {dataTransfer}));
+            canvas.dispatchEvent(new DragEvent('drop', {dataTransfer, clientX: rect.x+80, clientY: rect.y+90}));
+        };
+        dropComponent('parallel');
+        palette('join').click()""")
+    assert page.eval("canvas.querySelectorAll('.flow-node').length") == 6
+    assert page.eval("studio.querySelectorAll('.workflow-dependencies input:checked').length") == 2
+    assert page.eval("palette('condition').disabled")
+    page.eval("""studio.querySelector('form input').value = 'Parallel pair';
+        studio.querySelector('form').requestSubmit()""")
+    page.wait_for("!document.querySelector('.workflow-designer') && document.querySelectorAll('.flow-card').length > 8")
+    page.eval("""document.querySelector('[data-template=task-division] .open-designer').click()""")
+    page.wait_for("Boolean(document.querySelector('.designer-viewport'))")
+    page.eval("""const panel = document.querySelector('.workflow-designer');
+        panel.querySelector('[data-component=condition]').click();
+        const rule = panel.querySelector('[name=contains]');
+        rule.value = 'audit';
+        rule.dispatchEvent(new Event('input'));
+        panel.querySelector('[data-component=join]').click();
+        panel.querySelector('form input').value = 'Audit choice';
+        panel.querySelector('form').requestSubmit()""")
+    page.wait_for("document.querySelectorAll('.flow-card').length === 10")
+    tree = client.request("/api/workflow-templates/saved")[1]["templates"][0]["preset"]["tree"]
+    assert tree["added"][0]["contains"] == "audit"
+    assert tree["dependencies"]["extra4"] == ["extra2", "extra3"]
+    assert not page.exceptions
