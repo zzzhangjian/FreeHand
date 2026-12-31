@@ -389,6 +389,51 @@ def test_desktop_task_template_favorites_and_apply_preserve_draft(client, chrome
     assert not page.exceptions
 
 
+def test_desktop_task_cross_project_approval_revision(client, chrome_page, tmp_path):
+    from fakes import FakeResponses
+    from test_workflows import goal
+
+    other = tmp_path / "approval-project"
+    other.mkdir()
+    fake = FakeResponses([])
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none",
+                                "model": "gpt-test"})
+        session.set_trust(other, False)
+        session.set_trust(client.hub.cwd, False)
+        body = goal(cwd=str(other.resolve()), executor="model", template="code-review", version=1,
+                    approval="auto", model="gpt-test", connection="current", materials="manual excerpt")
+        old = client.request("/api/tasks", body)[1]
+        assert old["status"] == "pending"
+        page = chrome_page
+        page.call("Page.addScriptToEvaluateOnNewDocument", {
+            "source": "window.freehandDesktop = {platform: 'darwin'};",
+        })
+        start(page, client, wb.create(client))
+        page.eval("freehandLanguage('en')")
+        page.wait_for("document.querySelector('#inbox .badge.unread')?.textContent === '1'")
+        page.eval("document.querySelector('#inbox').click()")
+        page.wait_for("Boolean(document.querySelector('.workflow-inbox-review [data-task]'))")
+        page.eval("document.querySelector('.workflow-inbox-review [data-task]').click()")
+        page.wait_for("document.querySelector('.workflow-approval')?.textContent.includes('Manual review required')")
+        page.eval("document.querySelectorAll('.workflow-approval button')[1].click()")
+        page.wait_for("dialog.open && Boolean(dialog.querySelector('.workflow-plan-draft'))")
+        assert page.eval("dialog.querySelector('[name=approval]').value") == "ask"
+        assert page.eval("dialog.querySelectorAll('textarea')[1].value") == body["materials"]
+        page.eval("dialog.querySelector('textarea').value = 'Revised review'")
+        page.eval("[...dialog.querySelectorAll('button')].find(b => b.textContent === 'Run review').click()")
+        page.wait_for("document.querySelector('.workflow-goal')?.textContent === 'Revised review'"
+                      " && Boolean(document.querySelector('.workflow-approval button'))")
+        page.eval("document.querySelectorAll('.workflow-approval button')[2].click()")
+        page.wait_for("document.querySelector('.workflow-approval')?.textContent.includes('Rejected')")
+        tasks = client.request("/api/tasks?all=1")[1]["items"]
+        assert len(tasks) == 2
+        assert all(t["status"] == "rejected" and t["project"] == body["cwd"] for t in tasks)
+        assert not fake.requests and not page.exceptions
+    finally:
+        fake.close()
+
+
 def test_desktop_task_code_review_uses_previewed_patch_and_displays_nodes(client, chrome_page):
     from fakes import FakeResponses, say
 
@@ -421,6 +466,10 @@ def test_desktop_task_code_review_uses_previewed_patch_and_displays_nodes(client
         page.wait_for("dialog.querySelectorAll('textarea')[1].value.includes('+new')")
         assert client.request("/api/tasks?all=1")[1]["items"] == []
         page.eval("[...dialog.querySelectorAll('button')].find(b => b.textContent === 'Run review').click()")
+        page.wait_for("Boolean(document.querySelector('.workflow-approval button'))")
+        assert not fake.requests
+        page.wait_for("freehandTasks.pendingTasks()[0]?.status === 'pending'")
+        page.eval("document.querySelector('.workflow-approval button').click()")
         page.wait_for("document.querySelector('.workflow-view .workflow-output')?.textContent"
                       " === 'Review with both findings'")
         assert page.eval("document.querySelectorAll('.workflow-review-nodes details').length") == 3

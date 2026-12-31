@@ -2,7 +2,12 @@
   const { tr } = window.freehandI18n;
   const active = (status) => status === "running" || status === "stopping";
   const labels = { running: "Running", stopping: "Stopping…", completed: "Completed", failed: "Failed",
-    stopped: "Stopped", unconfirmed: "Status unconfirmed" };
+    pending: "Awaiting approval", rejected: "Rejected", stopped: "Stopped", unconfirmed: "Status unconfirmed" };
+  const levels = { ask: "Request approval", auto: "Approve for me", full: "Full access" };
+  const reasons = { ask: labels.pending, full: levels.full, matched: "Policy approved this review",
+    uncertain: "Manual review required", unavailable: "Manual review required", approve: "Approved",
+    reject: labels.rejected, edit: "Edit", stop: labels.stopped };
+  const scopeText = "Three model calls share the materials. No tools or file changes.";
   const executors = { demo: "Offline example", model: "Model only", freehand: "Freehand", codex: "Codex",
     claude: "Claude Code", pi: "Pi", opencode: "OpenCode" };
   const external = ["codex", "claude", "pi", "opencode"];
@@ -78,7 +83,8 @@
     if (!enabled()) return [];
     return Object.values(view.overview?.task_groups || {}).flatMap(({ items }) => items)
       .filter((task) => task.review_since)
-      .sort((a, b) => b.review_since - a.review_since);
+      .sort((a, b) => Number(b.status === "pending") - Number(a.status === "pending")
+        || b.review_since - a.review_since);
   }
 
   function reviewRows(tasks) {
@@ -99,7 +105,7 @@
     const recent = items.filter((task) => !active(task.status) && !task.review_since).slice(0, 8);
     const shown = runningOnly(project) ? running : [...pending, ...running, ...recent];
     return shown.map((task) => ({ date: task.review_since || task.created,
-      priority: task.review_since ? 0 : active(task.status) ? 1 : 3,
+      priority: task.status === "pending" ? -1 : task.review_since ? 0 : active(task.status) ? 1 : 3,
       draw: () => taskRow(task) }));
   }
 
@@ -236,9 +242,9 @@
     if (project) await templateDraft(project, currentProject ? view.session : null, templateRef(template));
   }
 
-  async function templateDraft(project, source, reference, selection = "") {
+  async function templateDraft(project, source, reference, selection = "", revision = null) {
     const key = draftKey(project, source);
-    const previous = recall(key, {}) || {};
+    const previous = revision || recall(key, {}) || {};
     const initial = { ...previous, id: previous.id || crypto.randomUUID(), goal: previous.goal || "",
       materials: previous.materials ?? selection };
     let plan, capability;
@@ -286,6 +292,9 @@
       }), button("Choose a project", () => { remember(); done("project"); }));
       form.append(field("Task goal", goal), field("Materials", materials));
       if (capability) {
+        const level = el("select");
+        level.name = "approval";
+        for (const [value, label] of Object.entries(levels)) level.append(new Option(tr(label), value));
         const run = button("Run review", async () => {
           for (const control of actions.querySelectorAll("button")) control.disabled = true;
           diff.disabled = true;
@@ -293,7 +302,7 @@
           remember();
           try {
             const started = await api("/api/tasks", {
-              ...payload(), ...reviewOptions(), id: initial.id, cwd: project, source,
+              ...payload(), ...reviewOptions(), approval: level.value, id: initial.id, cwd: project, source,
             });
             keep(key, null);
             done(started);
@@ -323,6 +332,7 @@
         });
         connection.addEventListener("change", () => { model.value = defaultModel(); remember(); });
         form.append(diff, field("Review connection", connection), field("Model", model));
+        form.append(field(tr("Approval level"), level), el("p", "muted", tr(scopeText)));
         actions.prepend(run);
       }
       form.append(templateNodes(plan), error, actions);
@@ -334,7 +344,7 @@
           const submitted = payload();
           await api("/api/workflow-templates/plan", submitted);
           if (form.isConnected && JSON.stringify(submitted) === JSON.stringify(payload())) {
-            keep(key, { ...initial, ...submitted });
+            keep(key, { ...initial, ...submitted, ...reviewOptions() });
             done(null);
           } else save.disabled = false;
         }
@@ -509,9 +519,11 @@
     status.setAttribute("role", "status");
     const goal = el("p", "workflow-goal raw"), out = el("pre", "workflow-output raw"), usage = el("p", "muted");
     const materials = el("details", "workflow-preview"), materialText = el("pre", "workflow-preview-text raw");
+    const approval = el("section", "workflow-approval workflow-template");
+    approval.hidden = true;
     const nodes = el("section", "workflow-review-nodes");
     const nodeRows = new Map();
-    const nodeStatus = { pending: "Awaiting dependencies", blocked: "Blocked", ...labels };
+    const nodeStatus = { ...labels, pending: "Awaiting dependencies", blocked: "Blocked" };
     materials.hidden = true;
     materials.append(el("summary", "", "Materials"), materialText);
     const toolStatus = el("p", "muted workflow-tool");
@@ -527,13 +539,51 @@
       close();
       input.focus();
     }));
-    panel.append(context, heading, actions, status, goal, materials, nodes, toolStatus, out, usage);
+    panel.append(context, heading, actions, status, goal, materials, approval, nodes, toolStatus, out, usage);
     taskView.replaceChildren(panel);
     taskView.hidden = false;
     main.classList.add("workflow-open");
     heading.focus({ preventScroll: true });
     drawSessions();
     let after = 0, text = "", failed = false;
+    function approvalCard(task, evt) {
+      approval.hidden = false;
+      const plan = task.workflow;
+      if (!approval.childElementCount) {
+        approval.append(el("strong", "raw", localized(plan, "name") + " v" + plan.version),
+          el("p", "raw", [tr(levels[task.approval]), task.connection, task.model].join(" · ")),
+          el("p", "muted", tr(scopeText)), templateNodes(plan));
+      }
+      const date = new Date(evt.time * 1000).toLocaleString();
+      approval.append(el("p", "muted raw", date + " · " + tr(reasons[evt.reason])));
+      if (task.status !== "pending" || evt.decision !== "pending") return;
+      const controls = el("div", "workflow-actions"), error = el("p", "workflow-error");
+      error.setAttribute("role", "alert");
+      const decide = async (decision) => {
+        if (decision === "edit" && recall(draftKey(task.project, task.source), null)) {
+          const title = tr("Overwrites your changes");
+          if (!await confirmDialog(title, task.project, tr("Replace"), { danger: true })) return;
+        }
+        for (const b of controls.children) b.disabled = true;
+        try {
+          await api(`/api/tasks/${id}/approval`, { decision, scope: evt.scope });
+          pollOverview(true);
+          if (selected !== showSequence) return;
+          void show(id);
+          if (decision === "edit") {
+            const { goal, materials, executor, connection, model } = task;
+            await templateDraft(task.project, task.source, templateRef(plan), "",
+              { goal, materials, executor, connection, model });
+          }
+        } catch (failure) {
+          error.textContent = failure.message;
+          for (const b of controls.children) b.disabled = false;
+        }
+      };
+      controls.append(button(tr("Approve"), () => decide("approve"), "btn ink"),
+        button(tr("Edit"), () => decide("edit")), button(tr("Reject"), () => decide("reject")));
+      approval.append(controls, error);
+    }
     function render(task) {
       const model = task.result.actual_model || task.model;
       const executor = tr(executors[task.executor] || task.executor);
@@ -559,6 +609,7 @@
       for (const evt of task.events) {
         if (evt.seq <= after) continue;
         after = evt.seq;
+        if (evt.kind === "approval") approvalCard(task, evt);
         if (evt.kind === "text") text += evt.text;
         if (evt.kind === "tool") {
           toolStatus.hidden = false;
@@ -576,7 +627,7 @@
         }
       }
       for (const row of nodeRows.values()) {
-        if ((task.status === "stopped" && row.state === "pending")
+        if ((["stopped", "rejected", "pending"].includes(task.status) && row.state === "pending")
             || (task.status === "unconfirmed" && row.state === "running")) {
           row.title.textContent = row.role + " · " + tr(labels[task.status]);
         }
@@ -610,7 +661,7 @@
         failed = false;
         render(task);
         if (!active(task.status)) {
-          if (task.review_since && !document.hidden) {
+          if (task.status !== "pending" && task.review_since && !document.hidden) {
             await api(`/api/tasks/${id}/review`, {}).catch((error) => toast(error.message));
           }
           pollOverview(true);

@@ -20,6 +20,7 @@ from freehand.workflow_executors import (CLI_VERSION, CommandTask, EXTERNAL, Fre
                                         TOOL_TIMEOUT, TaskError, agent_binary, agent_environment, command_available,
                                         freehand_available, opencode_environment, opencode_version_supported)
 from freehand.workbench import WorkbenchError, read_git
+from freehand.workflow_approval import audit, initial_decision, review_scope
 from freehand.workflow_review import PlanRun
 
 ACTIVE = ("running", "stopping")
@@ -273,7 +274,8 @@ class Tasks:
                     FROM tasks
                 )
                 SELECT ranked.*, n.finished FROM ranked LEFT JOIN task_notifications n ON ranked.id = n.task
-                WHERE position <= ? OR live OR n.finished IS NOT NULL ORDER BY created DESC, id DESC
+                WHERE position <= ? OR live OR n.finished IS NOT NULL OR status = 'pending'
+                ORDER BY created DESC, id DESC
             """, (self.owner, *ACTIVE, PAGE_SIZE))
             for row in rows:
                 group = groups.setdefault(row["project"], {"items": [], "active": 0, "count": row["total"]})
@@ -295,7 +297,8 @@ class Tasks:
 
     def review(self, tid: str) -> None:
         with self.connect() as db:
-            db.execute("DELETE FROM task_notifications WHERE task = ?", (tid,))
+            db.execute("""DELETE FROM task_notifications WHERE task = ?
+                          AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = ? AND status = 'pending')""", (tid, tid))
 
     def start(self, cwd: Path | None, body: dict, *, source: str | None = None) -> dict:
         tid, goal, executor = body.get("id"), body.get("goal"), body.get("executor")
@@ -336,6 +339,11 @@ class Tasks:
             data["materials"] = materials
         if plan:
             data["workflow"] = plan
+            data["approval"] = body.get("approval", "ask")
+            if data["approval"] not in ("ask", "auto", "full"):
+                raise TaskError("Choose an approval level.")
+        elif "approval" in body:
+            raise TaskError("Approval levels require a supported workflow.", 409)
         saved, project = json.dumps(data, sort_keys=True), str(cwd) if cwd else ""
         with self.lock:
             with self.connect() as db:
@@ -345,23 +353,82 @@ class Tasks:
                     if row["input"] != saved or row["project"] != project:
                         raise TaskError("This task ID is already in use.", 409)
                     return self.public(row, True)
+                state = "running"
                 if plan:
-                    runners = {item["id"]: self.executor(f"{tid}-{item['id']}", executor, connection, model, cwd)
-                               for item in plan["nodes"]}
-                    runner = PlanRun(plan, runners)
+                    cfg = self.model_config(connection, model, cwd)
+                    scope = review_scope(tid, project, data, cfg)
+                    decision = initial_decision(data)
+                    if decision[0] == "pending":
+                        state = "pending"
+                    else:
+                        runner = self.plan_runner(tid, plan, cfg)
                 else:
                     runner = self.executor(tid, executor, connection, model, cwd)
                 db.execute("""INSERT INTO tasks (id, project, created, status, owner, title, source, input, result)
-                              VALUES (?, ?, ?, 'running', ?, ?, ?, ?, '{}')""",
-                           (tid, project, time.time(), self.owner, data["goal"].splitlines()[0][:80], source, saved))
-                self.event(db, tid, "status", {"status": "running"})
-            self.running[tid] = (threading.Event(), runner)
-            worker = threading.Thread(target=self.execute, args=(tid, data), daemon=True)
-            try:
-                worker.start()
-            except RuntimeError:
-                self.finish(tid, "failed", {"error": "The task worker could not start."})
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}')""",
+                           (tid, project, time.time(), state, self.owner, data["goal"].splitlines()[0][:80],
+                            source, saved))
+                if plan:
+                    self.event(db, tid, "approval", audit(scope, *decision))
+                self.event(db, tid, "status", {"status": state})
+                if state == "pending":
+                    db.execute("INSERT INTO task_notifications VALUES (?, ?)", (tid, time.time()))
+            if state == "running":
+                self.launch(tid, data, runner)
             return self.detail(tid)
+
+    def decide(self, tid, body):
+        choice = body.get("decision")
+        if choice not in ("approve", "reject", "edit") or set(body) != {"scope", "decision"}:
+            raise TaskError("Invalid approval decision.")
+        with self.lock:
+            with self.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone()
+                last = db.execute("""SELECT data FROM task_events WHERE task = ? AND kind = 'approval'
+                                     ORDER BY seq DESC LIMIT 1""", (tid,)).fetchone()
+                if not row or not last or json.loads(last["data"])["scope"] != body["scope"]:
+                    raise TaskError("This approval is no longer valid.", 409)
+                if row["status"] != "pending":
+                    if json.loads(last["data"])["reason"] == choice:
+                        return self.public(row, True)
+                    raise TaskError("This approval has already closed.", 409)
+                data = json.loads(row["input"])
+                state = "rejected"
+                if choice == "approve":
+                    project = Path(row["project"])
+                    cfg = self.model_config(data["connection"], data["model"], project)
+                    plan = data["workflow"]
+                    current = workflow_templates.bind({"template": plan["id"], "version": plan["version"]})
+                    current.pop("inputs")
+                    if (current != plan or not project.is_dir() or str(project.resolve()) != row["project"]
+                            or review_scope(tid, row["project"], data, cfg) != body["scope"]):
+                        raise TaskError("Review scope changed. Edit and resubmit the plan.", 409)
+                    runner = self.plan_runner(tid, plan, cfg)
+                    state = "running"
+                self.close_approval(db, tid, body["scope"], state, choice)
+            if state == "running":
+                self.launch(tid, data, runner)
+            return self.detail(tid)
+
+    def close_approval(self, db, tid, scope, state, choice):
+        db.execute("UPDATE tasks SET status = ?, owner = ? WHERE id = ?", (state, self.owner, tid))
+        db.execute("DELETE FROM task_notifications WHERE task = ?", (tid,))
+        outcome = "approved" if state == "running" else state
+        self.event(db, tid, "approval", audit(scope, outcome, "user", choice))
+        self.event(db, tid, "status", {"status": state})
+
+    def launch(self, tid, data, runner):
+        self.running[tid] = (threading.Event(), runner)
+        worker = threading.Thread(target=self.execute, args=(tid, data), daemon=True)
+        try:
+            worker.start()
+        except RuntimeError:
+            self.finish(tid, "failed", {"error": "The task worker could not start."})
+
+    def plan_runner(self, tid, plan, cfg):
+        return PlanRun(plan, {item["id"]: self.direct_model(f"{tid}-{item['id']}", cfg)
+                              for item in plan["nodes"]})
 
     def executor(self, tid: str, executor: str, connection: str | None, model: str | None, cwd: Path | None):
         if executor == "demo":
@@ -371,16 +438,24 @@ class Tasks:
             if cwd is None:
                 workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
             return CommandTask(executor, workdir, model)
+        cfg = self.model_config(connection, model, cwd, executor)
+        if executor == "freehand":
+            return FreehandTask(cwd, cfg)
+        return self.direct_model(tid, cfg)
+
+    @staticmethod
+    def model_config(connection, model, cwd, executor="model"):
         try:
             cfg, _ = connections.session_route(connection, model, cwd or Path.home())
         except WorkbenchError as exc:
             raise TaskError(str(exc), exc.status) from None
         if cfg.get("provider") not in MODEL_PROVIDERS:
             raise TaskError("This connection does not support the selected task executor.", 409)
-        if executor == "freehand":
-            return FreehandTask(cwd, cfg)
-        if cfg.get("request_extra") or cfg.get("reasoning_effort") == "persistent":
+        if executor == "model" and (cfg.get("request_extra") or cfg.get("reasoning_effort") == "persistent"):
             raise TaskError("Use a connection without request overrides or persistent reasoning for model-only tasks.")
+        return cfg
+
+    def direct_model(self, tid, cfg):
         agent = DirectModel(self.path.parent / "task-runs" / tid)
         agent.cfg.update(cfg, stream=True, cache_keepalive_s=0, stream_idle_timeout_ms=30_000)
         agent.provider = providers.get(cfg["provider"])
@@ -474,7 +549,15 @@ class Tasks:
     def stop(self, tid: str) -> dict:
         with self.lock:
             entry = self.running.get(tid)
-            if entry and not entry[0].is_set():
+            if not entry:
+                with self.connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    pending = db.execute("""SELECT data FROM task_events JOIN tasks ON tasks.id = task_events.task
+                                            WHERE task = ? AND kind = 'approval' AND status = 'pending'""",
+                                         (tid,)).fetchone()
+                    if pending:
+                        self.close_approval(db, tid, json.loads(pending["data"])["scope"], "stopped", "stop")
+            elif not entry[0].is_set():
                 with self.connect() as db:
                     db.execute("UPDATE tasks SET status = 'stopping' WHERE id = ?", (tid,))
                     self.event(db, tid, "status", {"status": "stopping"})

@@ -45,3 +45,5 @@
 .workflow-review-nodes { display: grid; gap: 8px; }
 .workflow-review-nodes:empty { display: none; }
 .workflow-review-nodes h2 { margin: 0; font-size: var(--text-l); }
+.workflow-approval { overflow-wrap: anywhere; }
+.workflow-approval:not([hidden]) { display: grid; gap: 8px; }

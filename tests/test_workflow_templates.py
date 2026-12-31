@@ -73,7 +73,7 @@ def test_review_runs_two_independent_nodes_before_summary(client, outcome):
     try:
         session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none"})
         body = goal(template="code-review", version=1, executor="model", connection="current", model="gpt-test",
-                    materials=material)
+                    materials=material, approval="full")
         path = f"/api/tasks/{body['id']}"
         code, task = client.request("/api/tasks", body)
         assert code == 200 and task["depth"] == 2
@@ -126,3 +126,80 @@ def test_review_diff_returns_tracked_patch_without_starting_tasks(client):
     assert "-old\n+new" in data["patch"]
     assert "untracked" not in data["patch"]
     assert client.request("/api/tasks?all=1")[1]["items"] == []
+
+
+@pytest.mark.parametrize("level,reason", [("ask", "ask"), ("auto", "matched"), ("full", "full")])
+def test_review_approval_paths(client, level, reason):
+    fake = FakeResponses([[say("one")], [say("two")], [say("summary")]])
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none"})
+        body = goal(template="code-review", version=1, executor="model", connection="current", model="gpt-test",
+                    materials="diff --git a/a b/a\n@@ -1 +1 @@\n-old\n+new")
+        if level != "ask":
+            body["approval"] = level
+        path = f"/api/tasks/{body['id']}"
+        code, task = client.request("/api/tasks", body)
+        assert code == 200
+        event = task["events"][0]
+        assert event["kind"] == "approval" and event["reason"] == reason
+        assert event["actor"] == ("policy" if level == "auto" else "user")
+        if level == "ask":
+            assert task["status"] == "pending" and not fake.requests
+            client.request(path + "/review", {})
+            assert client.hub.tasks.sidebar()[task["project"]]["items"][0]["review_since"]
+            decision = {"decision": "approve", "scope": event["scope"]}
+            assert client.request(path + "/approval", {**decision, "scope": "old"})[0] == 409
+            assert client.request(path + "/approval", {**decision, "goal": "new"})[0] == 400
+            assert not fake.requests
+            assert client.request(path + "/approval", decision)[0] == 200
+            assert client.request(path + "/approval", decision)[0] == 200
+        wait_until(lambda: client.request(path)[1]["status"] == "completed")
+        events = client.request(path)[1]["events"]
+        assert sum(e.get("decision") == "approved" for e in events) == 1
+        assert len(fake.requests) == 3
+    finally:
+        fake.close()
+
+
+@pytest.mark.parametrize("choice", ["stop", "reject", "edit"])
+def test_approval_fallback_and_stale_decisions(client, choice):
+    fake = FakeResponses([])
+    try:
+        config = {"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none"}
+        session.write_settings(config)
+        body = goal(template="code-review", version=1, executor="model", connection="current", model="gpt-test",
+                    approval="auto", goal="Review and push changes", materials="some notes")
+        path = f"/api/tasks/{body['id']}"
+        assert client.request("/api/tasks", {**body, "approval": "other"})[0] == 400
+        task = client.request("/api/tasks", body)[1]
+        assert task["status"] == "pending" and task["events"][0]["reason"] == "uncertain"
+        decision = {"decision": "approve", "scope": task["events"][0]["scope"]}
+        session.write_settings({**config, "api_base": fake.url + "/v2"})
+        assert client.request(path + "/approval", decision)[0] == 409
+        session.write_settings(config)
+        if choice == "stop":
+            assert client.request(path + "/stop", {})[1]["status"] == "stopped"
+        else:
+            response = client.request(path + "/approval", {**decision, "decision": choice})
+            assert response[1]["status"] == "rejected"
+        assert client.request(path + "/approval", decision)[0] == 409
+        assert not client.request(path)[1]["review_since"]
+        assert not fake.requests
+    finally:
+        fake.close()
+
+
+def test_review_policy_checks_intent_and_falls_back_when_unavailable(monkeypatch):
+    from freehand import workflow_approval
+
+    patch = "diff --git a/main.py b/main.py\n@@ -1,2 +1,2 @@\n-old\n+new"
+    data = {"approval": "auto", "goal": "审查当前改动，为每项发现提供证据。", "materials": patch}
+    assert workflow_approval.initial_decision(data) == ("approved", "policy", "matched")
+    for change in ({"goal": "审查改动并推送"}, {"materials": "diff --git a/a b/a"}, {"goal": "Review and publish"}):
+        assert workflow_approval.initial_decision({**data, **change}) == ("pending", "policy", "uncertain")
+
+    def unavailable(*args):
+        raise RuntimeError
+
+    monkeypatch.setattr(workflow_approval, "matches_review", unavailable)
+    assert workflow_approval.initial_decision(data) == ("pending", "policy", "unavailable")
