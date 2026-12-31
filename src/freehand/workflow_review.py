@@ -5,6 +5,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import json
 import threading
 
+from freehand import workflow_mapping
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Cancelled
 from freehand.workflow_budget import CallBudget, DEFAULTS
@@ -192,6 +193,11 @@ class PlanRun:
             results[key] = {**result, "status": status}
             progress(key, status, result)
 
+        def mapped(node):
+            sources = {dep: results[dep]["output"] for dep in node["dependencies"]}
+            sources.update(goal=self.routing.data["goal"], materials=self.routing.data.get("materials", ""))
+            return workflow_mapping.select(node.get("inputs", {}), sources)
+
         def assign(parent, inputs):
             children = [key for key, node in nodes.items() if node["parent"] == parent and not node.get("custom")]
             instruction = PLAN if self.kind == "code-review" else (
@@ -247,6 +253,8 @@ class PlanRun:
             if resume and resume["feedback"] and key in self.targets:
                 evidence["feedback"] = resume["feedback"]
             if nodes[key].get("custom"):
+                if nodes[key].get("inputs"):
+                    evidence = mapped(nodes[key])
                 instruction = ("Complete the following user-defined assignment in the context of the goal. "
                                "Use the supplied dependency results. Report your findings and limitations. "
                                "Assignment: " + nodes[key]["role"])
@@ -362,9 +370,15 @@ class PlanRun:
                     elif node.get("custom") and any(results[dep]["status"] == "skipped" for dep in deps):
                         record(key, "skipped")
                     elif node.get("kind") == "condition":
-                        inputs = [results[dep]["output"] for dep in deps] or [self.routing.data["goal"]]
-                        matched = any(node["contains"] in text for text in inputs)
-                        record(key, "completed", phase="condition", matched=matched, output=json.dumps(matched))
+                        try:
+                            if "expression" in node:
+                                matched = workflow_mapping.evaluate(node["expression"], mapped(node))
+                            else:
+                                inputs = [results[dep]["output"] for dep in deps] or [self.routing.data["goal"]]
+                                matched = any(node["contains"] in text for text in inputs)
+                            record(key, "completed", phase="condition", matched=matched, output=json.dumps(matched))
+                        except TaskError as exc:
+                            record(key, "failed", phase="condition", error=str(exc))
                     elif "gate" in node and results[node["gate"]]["matched"] != node["when"]:
                         record(key, "skipped")
                     elif len(running) < self.limits["parallel"]:
@@ -378,7 +392,12 @@ class PlanRun:
                                 record(key, "blocked")
                                 pending.pop(key)
                                 continue
-                        phase, instruction, evidence = prepare(key)
+                        try:
+                            phase, instruction, evidence = prepare(key)
+                        except TaskError as exc:
+                            record(key, "failed", error=str(exc))
+                            pending.pop(key)
+                            continue
                         attempts[key] = attempts.get(key, 0) + 1
                         progress(key, "running", {"phase": phase, "attempt": attempts[key]})
                         future = pool.submit(self.run_node, key, phase, instruction, goal, evidence, emit, tool,
@@ -410,6 +429,15 @@ class PlanRun:
                                 continue
                         except TaskError as exc:
                             status = "failed"
+                            result["error"] = str(exc)
+                    fields = nodes.get(key, {}).get("outputs")
+                    if status == "completed" and fields:
+                        try:
+                            values = workflow_mapping.select(fields, {"output": result["output"]})
+                            result["output"] = json.dumps(values, ensure_ascii=False)
+                        except TaskError as exc:
+                            status = "failed"
+                            result.pop("output", None)
                             result["error"] = str(exc)
                     if status == "completed" and key == "lead":
                         failed = [f"{k}: {v['output']}" for k, v in results.items() if v.get("passed") is False]

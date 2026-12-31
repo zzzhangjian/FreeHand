@@ -178,7 +178,13 @@
       const line = el("li", "raw", branchLabel(node, roles.get(node.id)));
       if (node.kind === "condition") {
         const source = node.dependencies.length ? tr("Dependencies") : tr("Task goal");
-        line.append(" · " + source + " · " + tr("Contains") + " “" + node.contains + "”");
+        if (node.expression) line.append(" · " + tr("Expression") + " · " + node.expression);
+        else line.append(" · " + source + " · " + tr("Contains") + " “" + node.contains + "”");
+      }
+      for (const [side, title] of [["inputs", "Input mapping"], ["outputs", "Output mapping"]]) {
+        if (!node[side]) continue;
+        const paths = Object.entries(node[side]).map(([key, path]) => key + " ← " + path);
+        line.append(el("div", "muted raw", tr(title) + " · " + paths.join(", ")));
       }
       hierarchy(template, node, line);
       if (node.dependencies.length) {
@@ -389,6 +395,74 @@
     const fixed = n => [...(n.gate ? [n.gate] : []), ...(n.base_dependencies || n.dependencies || []),
       ...tree.added.filter(child => child.parent === n.id).map(child => child.id)];
     const deps = n => [...new Set([...fixed(n), ...(edges[n.id] || [])])];
+    const mappings = new WeakMap();
+    function rowsFor(node, side) {
+      if (!mappings.has(node)) mappings.set(node, {});
+      return mappings.get(node)[side] ??= Object.entries(node[side] || {}).map(([alias, ref]) => {
+        const [source, ...path] = ref.split(".");
+        return { alias, source, path: path.join(".") };
+      });
+    }
+    function mappingFields(node, side) {
+      const rows = rowsFor(node, side), input = side === "inputs";
+      const group = el("fieldset", "mapping-fields");
+      const sources = input ? [["goal", tr("Task goal")], ["materials", tr("Materials")],
+        ...deps(node).map(id => [id, label(find(id)) + " · " + id])] : [["output", tr("Output")]];
+      group.dataset.mapping = side;
+      group.append(el("legend", "", tr(input ? "Input mapping" : "Output mapping")));
+      for (const row of rows) {
+        const line = el("div", "mapping-row");
+        const alias = el("input"), source = el("select"), path = el("input");
+        Object.assign(alias, { name: "alias", placeholder: "score", maxLength: 48, value: row.alias });
+        Object.assign(path, { name: "path", placeholder: "items.0.score", maxLength: 240, value: row.path });
+        alias.setAttribute("aria-label", tr("Name"));
+        path.setAttribute("aria-label", tr("JSON path"));
+        source.setAttribute("aria-label", tr("Dependencies"));
+        for (const [key, text] of sources) source.append(new Option(text, key));
+        if (!sources.some(([key]) => key === row.source)) {
+          source.append(new Option(row.source + " · " + tr("Unavailable"), row.source));
+        }
+        source.value = row.source;
+        alias.oninput = () => { row.alias = alias.value.trim(); };
+        source.onchange = () => { row.source = source.value; };
+        path.oninput = () => { row.path = path.value.trim(); };
+        const remove = button("×", () => { rows.splice(rows.indexOf(row), 1); draw(); });
+        remove.setAttribute("aria-label", tr("Remove"));
+        line.append(alias, remove, source, path);
+        group.append(line);
+      }
+      const add = button(tr("Add"), () => {
+        rows.push({ alias: "", source: input ? deps(node)[0] || "goal" : "output", path: "" });
+        draw();
+        inspector.querySelectorAll('[data-mapping="' + side + '"] input[name=alias]')[rows.length - 1].focus();
+      });
+      add.disabled = rows.length >= 12;
+      if (rows.length) group.append(el("small", "muted", tr("JSON path") + " · " + tr("Optional")));
+      group.append(add);
+      inspector.append(group);
+    }
+    function mappedTree() {
+      const copy = structuredClone(tree);
+      for (const [index, node] of tree.added.entries()) {
+        for (const side of ["inputs", "outputs"]) {
+          const target = copy.added[index];
+          delete target[side];
+          if (node.kind && (side === "outputs" || !("expression" in node))) continue;
+          const pairs = new Map();
+          for (const { alias, source, path } of rowsFor(node, side)) {
+            if (!/^[A-Za-z][A-Za-z0-9_]{0,47}$/.test(alias) || pairs.has(alias)) {
+              throw new Error(label(node) + " · " + tr("Name") + " · " + (alias || "?"));
+            }
+            if (side === "inputs" && !["goal", "materials", ...deps(node)].includes(source)) {
+              throw new Error(label(node) + " · " + source + " · " + tr("Unavailable"));
+            }
+            pairs.set(alias, path ? source + "." + path : source);
+          }
+          if (pairs.size) target[side] = Object.fromEntries(pairs);
+        }
+      }
+      return copy;
+    }
     function needs(n, id) {
       return n.id === id || deps(n).some(key => needs(find(key), id));
     }
@@ -517,7 +591,11 @@
         const id = Array.from({ length: 8 }, (_, i) => "extra" + (i + 1)).find(k => !find(k));
         const role = copy ? label(node).slice(0, 180) + " · " + tr("Copy") : tr("New task") + " " + id.slice(5);
         tree.added.push({ id, role, parent });
-        if (copy) edges[id] = [...deps(node)];
+        if (copy) {
+          edges[id] = [...deps(node)];
+          const data = { inputs: rowsFor(node, "inputs"), outputs: rowsFor(node, "outputs") };
+          mappings.set(find(id), structuredClone(data));
+        }
         selected = id;
         draw();
         inspector.querySelector("input[type=text]").select();
@@ -554,13 +632,24 @@
         const field = el("label", "", tr("Parent task"));
         field.append(parent);
         if (node.kind === "condition") {
+          const mode = el("select"), advanced = "expression" in node;
+          mode.name = "conditionMode";
+          mode.append(new Option(tr("Contains"), "contains"), new Option(tr("Expression"), "expression"));
+          mode.value = advanced ? "expression" : "contains";
+          mode.onchange = () => {
+            delete node[advanced ? "expression" : "contains"];
+            node[mode.value] = "";
+            draw();
+          };
           const match = el("input");
-          Object.assign(match, { type: "text", name: "contains", maxLength: 200, required: true,
-            value: node.contains });
-          match.oninput = () => { node.contains = match.value; };
-          const rule = el("label", "", tr("Contains"));
-          rule.append(match);
-          inspector.append(rule, el("small", "muted", deps(node).length ? tr("Dependencies") : tr("Task goal")));
+          Object.assign(match, { type: "text", name: mode.value, maxLength: advanced ? 512 : 200, required: true,
+            value: node[mode.value] });
+          match.oninput = () => { node[mode.value] = match.value; };
+          const rule = el("label", "", tr("Condition"));
+          rule.append(mode, match);
+          inspector.append(rule);
+          if (advanced) inspector.append(el("code", "mapping-example raw", 'score >= 80 and not ("draft" in tags)'));
+          else inspector.append(el("small", "muted", deps(node).length ? tr("Dependencies") : tr("Task goal")));
         }
         inspector.append(role);
         if (!node.kind && !node.gate) inspector.append(field);
@@ -593,6 +682,8 @@
         list.append(field);
       }
       inspector.append(actions, list);
+      if (!core.includes(node) && (!node.kind || "expression" in node)) mappingFields(node, "inputs");
+      if (!core.includes(node) && !node.kind) mappingFields(node, "outputs");
     }
     box.append(title, el("small", "muted", tr("Drag a task onto another to run it first.")), outline, inspector);
 
@@ -603,11 +694,11 @@
     draw();
     const read = () => {
       for (const n of tree.added) {
-        if (n.kind === "condition" && !n.contains.trim()) throw new Error(tr("Contains"));
+        if (n.kind === "condition" && !(n.expression ?? n.contains).trim()) throw new Error(tr("Condition"));
         if (n.kind === "join" && deps(n).length < 2) throw new Error(tr("Join") + " · " + tr("Dependencies") + " ≥ 2");
       }
       for (const key of Object.keys(edges)) if (!edges[key].length) delete edges[key];
-      return tree.added.length || Object.keys(edges).length || template.tree ? { tree } : {};
+      return tree.added.length || Object.keys(edges).length || template.tree ? { tree: mappedTree() } : {};
     };
     read.palette = palette;
     read.show = value => {
@@ -1810,7 +1901,7 @@
           const usage = result.usage;
           const decision = result.decision;
           let report = evt.status === "waiting" ? null : result.output;
-          if (result.phase === "condition") report = (result.matched ? "✓ " : "✕ ") + tr("Condition");
+          if (typeof result.matched === "boolean") report = (result.matched ? "✓ " : "✕ ") + tr("Condition");
           if (result.phase === "join") {
             report = tr("Join") + " · " + JSON.parse(result.output).map(key => nodeRows.get(key)?.role).join(", ");
           }

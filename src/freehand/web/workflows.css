@@ -176,3 +176,10 @@ dialog.workflow-designer[open] {
 .flow-node[data-kind=join] { border-color: var(--violet); color: var(--violet); }
 .flow-node[data-outcome=true] { border-left: 4px solid var(--ok); }
 .flow-node[data-outcome=false] { border-left: 4px solid var(--amber); }
+
+.mapping-fields, .mapping-row { min-width: 0; display: grid; gap: 6px; }
+.mapping-fields { border: 1px solid var(--hair); border-radius: var(--radius-m); padding: 10px; }
+.mapping-fields > button { justify-self: start; }
+.mapping-row { grid-template-columns: minmax(0, 1fr) auto; padding-block: 6px; }
+.mapping-row :is(select, input[name=path]) { grid-column: 1 / -1; }
+.mapping-example { font-size: var(--text-s); white-space: normal; overflow-wrap: anywhere; }

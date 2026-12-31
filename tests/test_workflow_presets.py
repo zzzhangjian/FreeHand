@@ -203,3 +203,83 @@ def test_failed_branch_blocks_join_until_retry(client):
         assert "retried" in str(fake.requests[-1]["input"])
     finally:
         fake.close()
+
+
+def mapped_tree():
+    tree = condition_tree("unused")
+    rule = tree["added"][0]
+    del rule["contains"]
+    rule.update(inputs={"score": "extra5.score", "tags": "extra5.tags", "title": "goal"},
+                expression='(score >= 80 and "draft" not in tags) or title == "override"')
+    tree["added"].append({"id": "extra5", "role": "Calculate", "parent": "lead",
+                          "inputs": {"amount": "first.rows.0.total", "details": "materials"},
+                          "outputs": {"score": "output.report.score", "tags": "output.tags"}})
+    tree["dependencies"].update(extra5=["first", "second"], extra1=["extra5"])
+    return tree
+
+
+def test_named_inputs_outputs_and_expression(client):
+    tree = mapped_tree()
+    for score, selected in [(90, "extra2"), (79, "extra3")]:
+        data = json.dumps({"report": {"score": score}, "tags": ["ready"], "unused": "ignored-output"})
+        fake = responses(PLAN, '{"rows":[{"total":42}]}', "unselected-input", data, "result", ACCEPT)
+        try:
+            task = finish(client, start(client, fake, "task-division", tree=tree, approval="full",
+                                        materials="review", limits={"parallel": 1}))
+            assert task["status"] == "completed", task["result"]
+            states = {e["node"]: e for e in task["events"] if e["kind"] == "node"}
+            assert states[selected]["status"] == "completed"
+            assert json.loads(states["extra5"]["result"]["output"]) == {"score": score, "tags": ["ready"]}
+            prompt = str(fake.requests[3]["input"])
+            assert '"amount": 42' in prompt and '"details": "review"' in prompt and "unselected-input" not in prompt
+            assert "ignored-output" not in str(fake.requests[-1]["input"])
+            assert len(fake.requests) == 6
+        finally:
+            fake.close()
+
+
+def test_missing_field_stops_consumer_before_call(client):
+    fake = responses(PLAN, '{"rows":[]}', "report")
+    try:
+        task = finish(client, start(client, fake, "task-division", tree=mapped_tree(), approval="full",
+                                    limits={"parallel": 1}))
+        assert task["status"] == "failed" and len(fake.requests) == 3
+        assert "first.rows.0.total" in task["result"]["error"]
+    finally:
+        fake.close()
+
+
+def test_invalid_expressions_and_unlinked_sources_fail_before_save(client):
+    for changes in [{"expression": "score()"}, {"expression": "score.__class__"}, {"expression": "missing > 0"},
+                    {"expression": "score + 1"}, {"expression": "score >"}, {"inputs": {"score": "second"}},
+                    {"inputs": {"bad name": "goal"}}, {"inputs": {"score": "extra5..score"}}]:
+        tree = mapped_tree()
+        tree["added"][0].update(changes)
+        status, _ = client.request(PATH, dict(name="Invalid", template="task-division", version=1, tree=tree))
+        assert status == 400
+    assert library(client) == []
+
+
+def test_expression_operators_and_type_errors():
+    import pytest
+    from freehand.workflow_mapping import TaskError, evaluate
+
+    values = {"tags": ["urgent"], "active": True, "score": 84, "state": "pending"}
+    assert evaluate('not ("draft" in tags) and (0 < score <= 90 or state == "ok")', values)
+    assert evaluate('state in ["done", "pending"] and active == true', values)
+    assert not evaluate('not active and score < "invalid"', values)
+    for expr in ('score < "invalid"', 'active == 1', 'score', '123', 'state.startswith("abc")'):
+        with pytest.raises(TaskError):
+            evaluate(expr, values)
+
+
+def test_output_projection_failure_blocks_downstream_nodes(client):
+    fake = responses(PLAN, '{"rows":[{"total":42}]}', "other", '{"unexpected":true}')
+    try:
+        task = finish(client, start(client, fake, "task-division", tree=mapped_tree(), approval="full",
+                                    limits={"parallel": 1}))
+        assert task["status"] == "failed" and len(fake.requests) == 4
+        assert "output.report.score" in task["result"]["error"]
+        assert not any("unexpected" in str(event) for event in task["events"] if event["kind"] == "node")
+    finally:
+        fake.close()

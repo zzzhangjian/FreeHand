@@ -1634,3 +1634,45 @@ def test_desktop_designer_component_palette(client, chrome_page):
     assert tree["added"][0]["contains"] == "audit"
     assert tree["dependencies"]["extra4"] == ["extra2", "extra3"]
     assert not page.exceptions
+
+
+def test_desktop_designer_named_fields_and_predicate(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(1400, 860)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('zh-CN'); void openSettings('workflows')")
+    page.wait_for("Boolean(document.querySelector('.open-designer'))")
+    page.eval("""const editFlow = item => {
+        item.open = true;
+        item.querySelector('.open-designer').click();
+    };
+    editFlow(document.querySelector('[data-template=task-division]'));
+    const inDesigner = selector => document.querySelector('.workflow-designer ' + selector);
+    const setFlowField = (ctrl, value) => {
+        ctrl.value = value;
+        ctrl.dispatchEvent(new Event(ctrl.tagName === 'SELECT' ? 'change' : 'input', {bubbles:true}));
+    };
+    const mapFlowField = (side, alias, source, path) => {
+        const group = '[data-mapping=' + side + '] ';
+        inDesigner(group + '> button').click();
+        setFlowField(inDesigner(group + '[name=alias]'), alias);
+        setFlowField(inDesigner(group + 'select'), source);
+        setFlowField(inDesigner(group + '[name=path]'), path);
+    };
+    inDesigner('[data-component=task]').click();
+    mapFlowField('outputs', 'score', 'output', 'items.0.score');
+    inDesigner('[data-component=condition]').click();
+    inDesigner('.workflow-dependencies input[value=extra1]').click();
+    setFlowField(inDesigner('[name=conditionMode]'), 'expression');
+    setFlowField(inDesigner('[name=expression]'), 'score >= 80 and score <= 100');
+    mapFlowField('inputs', 'score', 'extra1', 'score');
+    inDesigner('form input').value = 'Score test';
+    inDesigner('form').requestSubmit()""")
+    page.wait_for("document.querySelectorAll('.flow-card').length === 9")
+    page.eval("editFlow(document.querySelector('.flow-cards > details')); inDesigner('[data-key=extra2]').click()")
+    assert page.eval("inDesigner('[name=expression]').value") == "score >= 80 and score <= 100"
+    assert page.eval("inDesigner('[data-mapping=inputs] select').value") == "extra1"
+    page.eval("inDesigner('[data-key=extra1]').click()")
+    assert page.eval("inDesigner('[name=path]').value") == "items.0.score"
+    assert not page.exceptions

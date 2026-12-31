@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 import re
 
+from freehand import workflow_mapping
 from freehand.workflow_executors import TaskError
 
 
@@ -169,11 +170,15 @@ def extend_tree(plan, tree):
                 or len(role) > 200 or not role.isprintable()):
             raise TaskError("Invalid custom node ID, parent or role.")
         extra = {k: v for k, v in item.items() if k not in ("id", "role", "parent")}
+        mappings = {k: extra.pop(k) for k in ("inputs", "outputs") if k in extra}
         if extra:
-            if extra.get("kind") == "condition" and set(extra) == {"kind", "contains"}:
-                text = extra["contains"]
-                if not isinstance(text, str) or not text.strip() or len(text) > 200 or not text.isprintable():
-                    raise TaskError("Enter a condition of 1–200 printable characters.")
+            if extra.get("kind") == "condition":
+                if set(extra) not in ({"kind", "contains"}, {"kind", "expression"}):
+                    raise TaskError("Select one condition mode.")
+                if "contains" in extra:
+                    text = extra["contains"]
+                    if not isinstance(text, str) or not text.strip() or len(text) > 200 or not text.isprintable():
+                        raise TaskError("Enter a condition of 1–200 printable characters.")
             elif set(extra) == {"gate", "when"}:
                 if not isinstance(extra["gate"], str) or type(extra["when"]) is not bool:
                     raise TaskError("Invalid conditional branch.")
@@ -181,7 +186,7 @@ def extend_tree(plan, tree):
                 raise TaskError("Invalid control node.")
             if parent != "lead":
                 raise TaskError("Control nodes and conditional branches must belong to the lead.")
-        indexed[key] = {**node(key, role, role, parent), "custom": True, **extra}
+        indexed[key] = {**node(key, role, role, parent), "custom": True, **extra, **mappings}
     for item in added:
         if item["parent"] not in indexed:
             raise TaskError("The plan references a missing parent.")
@@ -200,6 +205,7 @@ def extend_tree(plan, tree):
         current = indexed[key]["dependencies"]
         indexed[key]["dependencies"] = list(dict.fromkeys(current + deps))
     for item in indexed.values():
+        workflow_mapping.validate(item)
         if item.get("kind") == "join" and len(item["dependencies"]) < 2:
             raise TaskError("A join needs at least two distinct inputs.")
         if item.get("kind") == "condition":
