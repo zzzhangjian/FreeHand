@@ -258,6 +258,9 @@ def test_single_slot_delegation_inherits_route_and_resumes(client):
         assert task["status"] == "completed", task["result"]
         assert [r["model"] for r in fake.requests] == ["lead", "worker", "lead", "worker", "worker", "lead"]
         assert "verified totals" in str(fake.requests[4]["input"])
+        assert '"assignment": "research"' in str(fake.requests[4]["input"])
+        assert '"child_assignment": "check totals"' in str(fake.requests[4]["input"])
+        assert "delegated_results" in str(fake.requests[5]["input"])
         assert "accepted totals" in str(fake.requests[5]["input"])
         assert "comparison" not in str(fake.requests[3]["input"])
         replay = client.request(f"/api/tasks/{task['id']}?after={task['events'][-1]['seq']}")[1]

@@ -257,6 +257,11 @@ class PlanRun:
                                     '{"revise":"role ID","feedback":"specific changes"}. '
                                     'Limit feedback to 1000 characters. Allowed role IDs: ' + ", ".join(self.targets))
                 evidence["focus"] = focus
+                if self.children:
+                    evidence["delegated_results"] = {
+                        child: {"parent": parent, "output": results[child]["output"]}
+                        for child, parent in self.children.items()
+                    }
                 if revision:
                     evidence["revision"] = revision
             elif key in focus:
@@ -272,8 +277,10 @@ class PlanRun:
             if key in resumes:
                 phase = "resume"
                 child = resumes.pop(key)
-                evidence.update(assignment=focus[child], child_result=results[child]["output"])
-                instruction += " Evaluate the child result and complete your assignment without further delegation."
+                evidence.update(assignment=focus[key], child_assignment=focus[child],
+                                child_result=results[child]["output"])
+                instruction += (" Evaluate child_result as partial evidence for child_assignment. Complete every "
+                                "remaining step of your full assignment without further delegation.")
             elif (key in self.delegates and key not in self.children.values()
                   and self.limits["depth"] >= 3 and self.routing.permissions.delegation):
                 instruction += DELEGATE

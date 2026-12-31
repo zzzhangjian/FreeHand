@@ -13,6 +13,7 @@ def node(key: str, role: str, role_zh: str, parent: str | None, *dependencies: s
 
 BUILT_INS = {
     ("code-review", 1): {
+        "keywords_zh": ["审查", "审阅", "代码评审"],
         "name": "Multi-angle code review", "name_zh": "多角度代码审查", "max_depth": 2,
         "example": "Review the current changes and cite evidence for each finding.",
         "example_zh": "审查当前改动，为每项发现提供证据。",
@@ -33,6 +34,7 @@ BUILT_INS = {
         ],
     },
     ("feature-delivery", 1): {
+        "keywords_zh": ["实现", "新增", "开发", "添加", "导出"],
         "name": "Feature delivery", "name_zh": "功能交付", "max_depth": 3,
         "example": "Deliver a change with test evidence and an independent review.",
         "example_zh": "交付功能改动、测试证据和独立审查结论。",
@@ -46,6 +48,7 @@ BUILT_INS = {
         ],
     },
     ("draft-review", 1): {
+        "keywords_zh": ["起草", "撰写", "润色", "写稿"],
         "name": "Draft and review", "name_zh": "生成与评审", "max_depth": 2,
         "example": "Draft a document and check the revision against the review feedback.",
         "example_zh": "起草文档，并核对修订版是否落实评审反馈。",
@@ -58,6 +61,7 @@ BUILT_INS = {
         ],
     },
     ("bug-fix", 1): {
+        "keywords_zh": ["排查", "修复", "故障", "崩溃", "报错"],
         "name": "Troubleshoot and fix", "name_zh": "故障排查与修复", "max_depth": 2,
         "example": "Reproduce a defect, compare causes and check the same case after a minimal patch.",
         "example_zh": "复现故障，交叉验证原因，应用最小补丁后复测同一用例。",
@@ -71,6 +75,7 @@ BUILT_INS = {
         ],
     },
     ("research", 1): {
+        "keywords_zh": ["调研", "核验", "查证"],
         "name": "Research and verification", "name_zh": "调研与核验", "max_depth": 2,
         "example": "Research two subtopics and cross-check sources, conflicts and gaps.",
         "example_zh": "并行调研两个子题，核对来源、冲突与证据缺口。",
@@ -82,6 +87,7 @@ BUILT_INS = {
         ],
     },
     ("debate", 1): {
+        "keywords_zh": ["权衡", "取舍", "对比", "辩论", "选型"],
         "name": "Compare proposals", "name_zh": "多方案辩论", "max_depth": 2,
         "example": "Develop competing proposals, challenge both and recommend one against shared criteria.",
         "example_zh": "独立提出方案，交叉质疑，按统一标准给出取舍建议。",
@@ -94,6 +100,7 @@ BUILT_INS = {
         ],
     },
     ("batch", 1): {
+        "keywords_zh": ["批量", "逐行", "每一行"],
         "name": "Batch processing", "name_zh": "批量处理与汇总", "max_depth": 2,
         "example": "Enter one item per line in Materials (2–100 items). Results retain input order.",
         "example_zh": "材料中每行输入一项（2–100 项），并行处理后按原顺序汇总。",

@@ -1254,3 +1254,26 @@ def test_desktop_task_runs_other_templates(client, chrome_page, template, depth,
         assert not page.exceptions
     finally:
         fake.close()
+
+
+def test_desktop_task_suggests_templates_from_goal_only(client, chrome_page):
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.wait_for("document.querySelector('.workflow-from-chat')?.checkVisibility()")
+    page.eval("document.querySelector('.workflow-from-chat').click()")
+    page.wait_for("Boolean(document.querySelector('.workflow-form textarea'))")
+    page.eval("""const [goal, materials] = document.querySelectorAll('form.workflow-form textarea');
+        materials.value = 'batch debug';
+        goal.value = 'organize work';
+        goal.dispatchEvent(new Event('input', {bubbles: true}));""")
+    page.wait_for("Boolean(document.querySelector('[data-suggestion=task-division]'))")
+    page.eval("""const inputGoal = document.querySelector('form.workflow-form textarea');
+        inputGoal.value = '给订单页加 CSV 导出，补测试并做独立审查';
+        inputGoal.dispatchEvent(new Event('input', {bubbles: true}));""")
+    assert page.eval("[...document.querySelectorAll('[data-suggestion]')].map(b=>b.dataset.suggestion)") == [
+        "feature-delivery", "code-review"]
+    page.eval("document.querySelector('[data-suggestion=feature-delivery]').click()")
+    page.wait_for("Boolean(document.querySelector('.workflow-plan-draft textarea'))")
+    assert page.eval("[...document.querySelectorAll('.workflow-plan-draft textarea')].slice(0,2).map(t=>t.value)") == [
+        "给订单页加 CSV 导出，补测试并做独立审查", "batch debug"]

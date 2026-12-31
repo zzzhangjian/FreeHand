@@ -542,6 +542,46 @@
     }
   }
 
+  function suggestWorkflows(goal, host, choose) {
+    const rules = [
+      ["batch", /\b(batch|bulk|each line)\b/i],
+      ["bug-fix", /\b(debug|fix|troubleshoot|crash)\b/i],
+      ["feature-delivery", /\b(implement|build|add)\b/i],
+      ["debate", /\b(compare|debate|tradeoffs?)\b/i],
+      ["research", /\b(research|investigate|fact.check)\b/i],
+      ["draft-review", /\b(draft|rewrite|proofread)\b/i],
+      ["code-review", /\b(review|diff|patch)\b/i],
+    ];
+    let catalog;
+    const draw = () => {
+      host.replaceChildren();
+      if (!goal.value.trim() || !catalog) return;
+      const matches = rules.map(([id, pattern]) => {
+        const keywords = catalog.find(item => item.id === id)?.keywords_zh || [];
+        return [id, goal.value.match(pattern)?.[0] || keywords.find(word => goal.value.includes(word))];
+      })
+        .filter(([, reason]) => reason);
+      if (!matches.length) matches.push(["task-division", ""]);
+      host.append(el("strong", "", tr("Suggestions")));
+      for (const [id, reason] of matches.slice(0, 3)) {
+        const plan = catalog.find(item => item.id === id);
+        if (!plan) continue;
+        const row = el("div", "workflow-actions");
+        const use = button("", () => choose(templateRef(plan)));
+        use.dataset.suggestion = id;
+        use.textContent = localized(plan, "name");
+        const size = tr("$1 levels · $2 nodes", plan.max_depth, plan.nodes.length);
+        row.append(use, el("span", "raw", [reason, size].filter(Boolean).join(" · ")));
+        host.append(row, el("p", "muted raw", localized(plan, "example")));
+      }
+    };
+    goal.addEventListener("input", draw);
+    api("/api/workflow-templates").then(({ templates }) => {
+      catalog = templates;
+      draw();
+    }).catch(() => { host.hidden = true; });
+  }
+
   async function draft(project, source = null, selection = "") {
     const key = draftKey(project, source);
     const previous = recall(key, {}) || {};
@@ -665,8 +705,15 @@
       const error = el("div", "workflow-error");
       error.setAttribute("role", "alert");
       sync();
-      form.append(field("Task goal", goal), field("Materials", materials), field("Executor", mode), modelFields,
-        externalField, describe, probes, preview, error, run);
+      const suggestions = el("section", "workflow-suggestions");
+      suggestions.hidden = !project;
+      if (project) suggestWorkflows(goal, suggestions, reference => {
+        if (submitting) return;
+        remember();
+        done({ reference });
+      });
+      form.append(field("Task goal", goal), suggestions, field("Materials", materials), field("Executor", mode),
+        modelFields, externalField, describe, probes, preview, error, run);
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         if (run.disabled) return;
@@ -684,7 +731,8 @@
       box.append(title, el("p", "muted raw", project || tr("No project")), form);
       requestAnimationFrame(() => goal.focus());
     }, "workflow-dialog");
-    if (task) void show(task.id);
+    if (task?.reference) await templateDraft(project, source, task.reference);
+    else if (task) void show(task.id);
   }
 
   async function show(id) {
