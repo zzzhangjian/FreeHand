@@ -1683,6 +1683,7 @@
     "Finish reconciliation": "确认已核实",
     "Retry failed branches": "重跑失败分支",
     "Reused results": "已复用结果",
+    "Update the service to edit trees or retry runs.": "更新后台服务后即可编辑任务树和重跑失败分支。",
     "Delegate to": "委派给",
     "Reassign on failure": "失败后改派给",
     "Allow one subtask": "允许委派一个子任务",

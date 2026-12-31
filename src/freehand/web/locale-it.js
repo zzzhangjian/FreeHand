@@ -1986,6 +1986,8 @@ export default {
   "Finish reconciliation": "Conferma verifica",
   "Retry failed branches": "Riprova i rami non riusciti",
   "Reused results": "Risultati riutilizzati",
+  "Update the service to edit trees or retry runs.":
+    "Aggiorna il servizio per modificare gli alberi e riprovare le esecuzioni.",
   "Delegate to": "Delega a",
   "Reassign on failure": "Riassegna in caso di errore",
   "Allow one subtask": "Consenti una sottoattività",

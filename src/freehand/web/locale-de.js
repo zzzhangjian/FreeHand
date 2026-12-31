@@ -1982,6 +1982,8 @@ export default {
   "Finish reconciliation": "Prüfung abschließen",
   "Retry failed branches": "Fehlgeschlagene Zweige wiederholen",
   "Reused results": "Übernommene Ergebnisse",
+  "Update the service to edit trees or retry runs.":
+    "Aktualisiere den Dienst zum Bearbeiten von Aufgabenbäumen und Wiederholen von Läufen.",
   "Delegate to": "Delegieren an",
   "Reassign on failure": "Bei Fehler neu zuweisen",
   "Allow one subtask": "Eine Unteraufgabe erlauben",

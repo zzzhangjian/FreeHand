@@ -1945,6 +1945,7 @@ export default {
   "Finish reconciliation": "Подтвердить проверку",
   "Retry failed branches": "Повторить сбойные ветви",
   "Reused results": "Использованные повторно результаты",
+  "Update the service to edit trees or retry runs.": "Обновите службу для редактирования дерева и повторного запуска.",
   "Delegate to": "Делегировать",
   "Reassign on failure": "Передать при сбое",
   "Allow one subtask": "Разрешить одну подзадачу",

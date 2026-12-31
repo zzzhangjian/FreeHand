@@ -1962,6 +1962,8 @@ export default {
   "Finish reconciliation": "Confirmar verificación",
   "Retry failed branches": "Reintentar ramas fallidas",
   "Reused results": "Resultados reutilizados",
+  "Update the service to edit trees or retry runs.":
+    "Actualiza el servicio para editar árboles y reintentar ejecuciones.",
   "Delegate to": "Delegar en",
   "Reassign on failure": "Reasignar en caso de fallo",
   "Allow one subtask": "Permitir una subtarea",

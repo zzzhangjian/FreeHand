@@ -690,13 +690,22 @@ class Hub:
                    for p in projects if not p["missing"] and project_matches(p["name"], p["path"], needle)]
         return {"hits": self.search(q, snapshot=snapshot, names=names), "projects": matches[:10]}
 
+    def task_index(self):
+        # A newer or unreadable workflow database must not lock users out of conversations.
+        try:
+            return self.tasks.sidebar(), None
+        except workflows.TaskError as exc:
+            return {}, str(exc)
+        except OSError:
+            return {}, "Task storage is unavailable."
+
     def sidebar(self, query: dict[str, str]) -> dict[str, Any]:
         """Page one list independently of the polled overview. Filter before slicing, even for older titles."""
         kind = query.get("kind")
         needle = query.get("q", "").strip().casefold()
         if kind == "projects":
             rows = self.projects(self.location(query), limit=10**6, sessions=False,
-                                 task_projects=(project for project in self.tasks.sidebar() if project))
+                                 task_projects=(project for project in self.task_index()[0] if project))
             matches = [r for r in rows if project_matches(r["name"], r["path"], needle)] if needle else rows
         elif kind == "conversations" or (kind == "sessions" and query.get("path")):
             project = query["path"] if kind == "sessions" else None
@@ -715,7 +724,7 @@ class Hub:
 
     def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = ()) -> dict[str, Any]:
         found = self.listed_sessions(_interactive)
-        task_groups = self.tasks.sidebar()
+        task_groups, task_error = self.task_index()
         projects = self.projects(cwd, limit=10**6, every=every, found=found,
                                  task_projects=(project for project in task_groups if project))
         names = {p["path"]: p["name"] for p in projects}
@@ -744,6 +753,7 @@ class Hub:
         root = session.git_root(cwd.resolve()) if cwd else None
         project = str(root or cwd.resolve()) if cwd else None            # session.project_key(cwd)
         return {"version": __version__, "message_modes": ["steer", "queue"], "workflows": 1,
+                "workflow_revision": 4, "workflow_error": task_error,
                 "task_groups": {key: group for key, group in task_groups.items() if not key or key in names},
                 "cwd": str(cwd) if cwd else None, "no_project": no_project,
                 "home": str(Path.home()), "sessions": rows,

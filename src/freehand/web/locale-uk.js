@@ -1950,6 +1950,7 @@ export default {
   "Finish reconciliation": "Підтвердити перевірку",
   "Retry failed branches": "Повторити невдалі гілки",
   "Reused results": "Повторно використані результати",
+  "Update the service to edit trees or retry runs.": "Оновіть службу для редагування дерева й повторного запуску.",
   "Delegate to": "Делегувати",
   "Reassign on failure": "Перепризначити в разі помилки",
   "Allow one subtask": "Дозволити одне підзавдання",

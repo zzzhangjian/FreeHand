@@ -1951,6 +1951,8 @@ export default {
   "Finish reconciliation": "Zakończ weryfikację",
   "Retry failed branches": "Ponów nieudane gałęzie",
   "Reused results": "Wykorzystane ponownie wyniki",
+  "Update the service to edit trees or retry runs.":
+    "Zaktualizuj usługę, aby edytować drzewa zadań lub ponawiać uruchomienia.",
   "Delegate to": "Deleguj do",
   "Reassign on failure": "Przydziel ponownie po błędzie",
   "Allow one subtask": "Zezwól na jedno podzadanie",

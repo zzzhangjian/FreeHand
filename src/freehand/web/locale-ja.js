@@ -1758,6 +1758,7 @@ export default {
   "Finish reconciliation": "確認を完了",
   "Retry failed branches": "失敗した分岐を再実行",
   "Reused results": "再利用した結果",
+  "Update the service to edit trees or retry runs.": "タスクツリーの編集や再実行にはサービスの更新が必要です。",
   "Delegate to": "委任先",
   "Reassign on failure": "失敗時の再割り当て先",
   "Allow one subtask": "サブタスクを1件許可",

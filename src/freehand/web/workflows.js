@@ -13,6 +13,8 @@
   const external = ["codex", "claude", "pi", "opencode"];
   const group = (project) => view.overview?.task_groups?.[project || ""] || { items: [], active: 0, count: 0 };
   const enabled = () => Boolean(desktop && view.overview?.workflows === 1);
+  const supportsM4 = () => view.overview?.workflow_revision >= 4 && !view.overview?.workflow_error;
+  const compatibility = () => view.overview?.workflow_error || tr("Update the service to edit trees or retry runs.");
   const filters = new Set();
   const taskView = el("section", "workflow-view");
   taskView.hidden = true;
@@ -350,13 +352,15 @@
   async function templateLibrary(host, select) {
     const root = el("div", "workflow-panel workflow-template-library");
     host.append(root);
+    if (!supportsM4()) root.append(el("p", "workflow-compatibility", compatibility()));
+    if (view.overview?.workflow_error) return;
     let templates;
     try { ({ templates } = await api("/api/workflow-templates")); }
     catch (error) { root.append(el("p", "workflow-error", error.message)); return; }
     if (!root.isConnected) return;
     const project = view.session ? view.state?.project : place();
     const query = project ? "?" + new URLSearchParams({ cwd: project }) : "";
-    try { templates.push(...(await api(savedPath + query)).templates); }
+    try { if (supportsM4()) templates.push(...(await api(savedPath + query)).templates); }
     catch (failure) { root.append(el("p", "workflow-error", failure.message)); }
     const tabs = el("div", "wb-tabs"), list = el("div", "workflow-panel");
     const search = el("input");
@@ -406,13 +410,13 @@
           [node.id, preset.bindings?.[node.id] || preset])) : null;
         const suffix = template.preset ? " · " + scope + " · v" + template.revision : "";
         item.append(el("summary", "raw", localized(template, "name") + suffix), el("p", "muted raw",
-          localized(template, "example")), templateNodes(template, bindings), controls,
-          presetEditor(template, project, result => {
-            templates = [result, ...templates.filter(t => t.id !== result.id)];
-            onlyFavorites = false;
-            search.value = "";
-            render();
-          }));
+          localized(template, "example")), templateNodes(template, bindings), controls);
+        if (supportsM4()) item.append(presetEditor(template, project, result => {
+          templates = [result, ...templates.filter(t => t.id !== result.id)];
+          onlyFavorites = false;
+          search.value = "";
+          render();
+        }));
         list.append(item);
       }
       if (!list.childElementCount) list.append(el("p", "muted", "No matches"));
@@ -610,6 +614,7 @@
     const previous = revision || recall(key, {}) || {};
     const initial = { ...previous, id: previous.id || crypto.randomUUID(), goal: previous.goal || "",
       materials: previous.materials ?? selection };
+    if (reference.tree && !supportsM4()) return toast(compatibility());
     initial.tree = reference.tree;
     let plan, capability;
     try { plan = await api("/api/workflow-templates/plan", { ...reference, goal: "", materials: "" }); }
@@ -657,6 +662,7 @@
         for (const [value, label] of Object.entries(levels)) level.append(new Option(tr(label), value));
         const review = plan.id === "code-review";
         const run = button(review ? tr("Run review") : tr("Run workflow"), async () => {
+          if (plan.tree && !supportsM4()) return toast(compatibility());
           if (!form.checkValidity()) {
             budget.open = true;
             form.reportValidity();
@@ -733,7 +739,7 @@
     }
   }
 
-  function suggestWorkflows(goal, host, choose) {
+  function suggestWorkflows(goal, host, project, choose) {
     const rules = [
       ["batch", /\b(batch|bulk|each line)\b/i],
       ["bug-fix", /\b(debug|fix|troubleshoot|crash)\b/i],
@@ -743,22 +749,38 @@
       ["draft-review", /\b(draft|rewrite|proofread)\b/i],
       ["code-review", /\b(review|diff|patch)\b/i],
     ];
+    const saved = recall(favoritesKey, []);
+    const favorites = Array.isArray(saved) ? [...new Set(saved)] : [];
     let catalog;
     const draw = () => {
       host.replaceChildren();
-      if (!goal.value.trim() || !catalog) return;
+      if (!catalog) return;
       const matches = rules.map(([id, pattern]) => {
         const keywords = catalog.find(item => item.id === id)?.keywords_zh || [];
         return [id, goal.value.match(pattern)?.[0] || keywords.find(word => goal.value.includes(word))];
       })
         .filter(([, reason]) => reason);
-      if (!matches.length) matches.push(["task-division", ""]);
+      if (goal.value.trim() && !matches.length) matches.push(["task-division", ""]);
+      const pinned = favorites.filter(id => catalog.some(item => item.id === id));
+      if (pinned.length) {
+        host.append(el("strong", "", tr("Favorites")));
+        const row = el("div", "workflow-actions");
+        for (const id of pinned) {
+          const plan = catalog.find(item => item.id === id);
+          const use = button("", () => choose(plan));
+          use.dataset.favorite = id;
+          use.textContent = localized(plan, "name");
+          row.append(use);
+        }
+        host.append(row);
+      }
+      if (!matches.length) return;
       host.append(el("strong", "", tr("Suggestions")));
       for (const [id, reason] of matches.slice(0, 3)) {
         const plan = catalog.find(item => item.id === id);
         if (!plan) continue;
         const row = el("div", "workflow-actions");
-        const use = button("", () => choose(templateRef(plan)));
+        const use = button("", () => choose(plan));
         use.dataset.suggestion = id;
         use.textContent = localized(plan, "name");
         const size = tr("$1 levels · $2 nodes", plan.max_depth, plan.nodes.length);
@@ -767,13 +789,19 @@
       }
     };
     goal.addEventListener("input", draw);
-    api("/api/workflow-templates").then(({ templates }) => {
+    api("/api/workflow-templates").then(async ({ templates }) => {
+      if (favorites.length && supportsM4()) {
+        const query = "?" + new URLSearchParams({ cwd: project });
+        const saved = await api(savedPath + query).catch(() => null);
+        if (saved) templates.push(...saved.templates);
+      }
       catalog = templates;
       draw();
     }).catch(() => { host.hidden = true; });
   }
 
   async function draft(project, source = null, selection = "") {
+    if (view.overview?.workflow_error) return toast(compatibility());
     const key = draftKey(project, source);
     const previous = recall(key, {}) || {};
     if (previous.template) {
@@ -899,10 +927,10 @@
       sync();
       const suggestions = el("section", "workflow-suggestions");
       suggestions.hidden = !project;
-      if (project) suggestWorkflows(goal, suggestions, reference => {
+      if (project) suggestWorkflows(goal, suggestions, project, plan => {
         if (submitting) return;
         remember();
-        done({ reference });
+        done({ plan });
       });
       form.append(field("Task goal", goal), suggestions, field("Materials", materials), field("Executor", mode),
         modelFields, externalField, describe, probes, preview, error, run);
@@ -923,8 +951,14 @@
       box.append(title, el("p", "muted raw", project || tr("No project")), form);
       requestAnimationFrame(() => goal.focus());
     }, "workflow-dialog");
-    if (task?.reference) await templateDraft(project, source, task.reference);
-    else if (task) void show(task.id);
+    if (task?.plan) {
+      const preset = task.plan.preset;
+      const ref = preset ? { template: preset.template, version: preset.version, tree: preset.tree }
+        : templateRef(task.plan);
+      const current = recall(key, {});
+      const initial = preset ? { ...preset, goal: current.goal, materials: current.materials } : null;
+      await templateDraft(project, source, ref, "", initial);
+    } else if (task) void show(task.id);
   }
 
   async function show(id) {
@@ -1214,7 +1248,7 @@
         if (info?.can_reconcile) submit("reconcile", tr("Finish reconciliation"));
       }
       const latest = runs.filter(r => !["stopped", "rejected"].includes(r.status)).at(-1);
-      if (task.status === "failed" && task.workflow && (!latest || latest.id === id)) {
+      if (supportsM4() && task.status === "failed" && task.workflow && (!latest || latest.id === id)) {
         submit("retry", tr("Retry failed branches"));
       }
       if (task.reused?.length) {
@@ -1380,7 +1414,7 @@
         permissions.remove();
         requests.remove();
       }
-      if (task.workflow && task.status === "completed" && !actions.querySelector(".workflow-preset")) {
+      if (supportsM4() && task.workflow && task.status === "completed" && !actions.querySelector(".workflow-preset")) {
         actions.append(presetEditor(task.workflow, task.project, result => {
           toast(tr("Template library") + " · " + result.name);
         }, id));

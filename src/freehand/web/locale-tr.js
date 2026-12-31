@@ -1936,6 +1936,8 @@ export default {
   "Finish reconciliation": "Doğrulamayı tamamla",
   "Retry failed branches": "Başarısız dalları yeniden çalıştır",
   "Reused results": "Yeniden kullanılan sonuçlar",
+  "Update the service to edit trees or retry runs.":
+    "Ağaçları düzenlemek ve yeniden çalıştırmak için hizmeti güncelleyin.",
   "Delegate to": "Devret",
   "Reassign on failure": "Başarısızlıkta yeniden ata",
   "Allow one subtask": "Bir alt göreve izin ver",

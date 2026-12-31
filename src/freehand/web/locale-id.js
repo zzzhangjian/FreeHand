@@ -1952,6 +1952,8 @@ export default {
   "Finish reconciliation": "Selesaikan verifikasi",
   "Retry failed branches": "Ulangi cabang yang gagal",
   "Reused results": "Hasil yang digunakan kembali",
+  "Update the service to edit trees or retry runs.":
+    "Perbarui layanan untuk mengedit pohon tugas atau menjalankan ulang.",
   "Delegate to": "Delegasikan ke",
   "Reassign on failure": "Alihkan jika gagal",
   "Allow one subtask": "Izinkan satu subtugas",

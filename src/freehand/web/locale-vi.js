@@ -1931,6 +1931,7 @@ export default {
   "Finish reconciliation": "Hoàn tất xác minh",
   "Retry failed branches": "Chạy lại nhánh thất bại",
   "Reused results": "Kết quả dùng lại",
+  "Update the service to edit trees or retry runs.": "Cập nhật dịch vụ để chỉnh sửa cây tác vụ hoặc chạy lại.",
   "Delegate to": "Ủy quyền cho",
   "Reassign on failure": "Giao lại khi thất bại",
   "Allow one subtask": "Cho phép một tác vụ con",

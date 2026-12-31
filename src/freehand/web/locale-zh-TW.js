@@ -1702,6 +1702,7 @@ export default {
   "Finish reconciliation": "確認已核實",
   "Retry failed branches": "重跑失敗分支",
   "Reused results": "已重用結果",
+  "Update the service to edit trees or retry runs.": "更新背景服務後即可編輯任務樹和重跑失敗分支。",
   "Delegate to": "委派給",
   "Reassign on failure": "失敗後改派給",
   "Allow one subtask": "允許委派一個子任務",

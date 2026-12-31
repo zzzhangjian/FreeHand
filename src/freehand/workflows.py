@@ -231,6 +231,9 @@ class Tasks:
                 version = db.execute("PRAGMA user_version").fetchone()[0]
                 if version not in (0, 1):
                     raise TaskError("This task database requires a newer WorkFreeHand version.", 409)
+                # Keep additive migrations atomic, including the indexes on legacy tables.
+                if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_runs'").fetchone():
+                    db.execute("BEGIN IMMEDIATE")
                 db.execute("""CREATE TABLE IF NOT EXISTS tasks (
                     id TEXT PRIMARY KEY, project TEXT NOT NULL, created REAL NOT NULL,
                     status TEXT NOT NULL, owner TEXT NOT NULL, title TEXT NOT NULL, source TEXT,
@@ -250,7 +253,10 @@ class Tasks:
                 db.execute("CREATE INDEX IF NOT EXISTS tasks_project_created ON tasks(project, created DESC)")
                 if version == 0:
                     db.execute("PRAGMA user_version = 1")
+                db.commit()
                 yield db
+        except sqlite3.DatabaseError as exc:
+            raise TaskError("Task storage is unavailable. Check disk space and database compatibility.", 409) from exc
         finally:
             db.close()
 
@@ -313,6 +319,7 @@ class Tasks:
                            row_number() OVER (PARTITION BY project ORDER BY created DESC, id DESC) AS position,
                            count(*) OVER (PARTITION BY project) AS total
                     FROM tasks
+                    WHERE NOT EXISTS (SELECT 1 FROM workflow_runs r WHERE r.previous=tasks.id)
                 )
                 SELECT ranked.*, n.finished FROM ranked LEFT JOIN task_notifications n ON ranked.id = n.task
                 WHERE position <= ? OR live OR n.finished IS NOT NULL OR status = 'pending'

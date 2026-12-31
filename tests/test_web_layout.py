@@ -1412,3 +1412,41 @@ def test_desktop_task_retry_and_history_switch(client, chrome_page, request):
     page.wait_for("document.querySelector('.workflow-output')?.textContent === 'final result'")
     assert len(fake.requests) == 5
     assert not page.exceptions
+
+
+def test_desktop_task_legacy_service_keeps_library_readable(client, chrome_page, monkeypatch):
+    overview = client.hub.overview
+
+    def legacy(*args, **kwargs):
+        data = overview(*args, **kwargs)
+        data.pop("workflow_revision")
+        return data
+
+    monkeypatch.setattr(client.hub, "overview", legacy)
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform:'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('en'); void openSettings('workflows')")
+    page.wait_for("Boolean(document.querySelector('.workflow-compatibility'))")
+    assert page.eval("document.querySelectorAll('.workflow-template').length") == 8
+    assert not page.eval("Boolean(document.querySelector('.workflow-tree-editor'))")
+    assert not page.exceptions
+
+
+def test_desktop_task_favorite_keyboard_at_narrow_width(client, chrome_page):
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform:'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('en'); void openSettings('workflows')")
+    page.wait_for("Boolean(document.querySelector('[data-template=task-division]'))")
+    page.eval("""document.querySelector('[data-template=task-division] button:nth-child(2)').click();
+        dialog.close()""")
+    page.wait_for("!dialog.open")
+    page.eval("document.querySelector('.workflow-from-chat').click()")
+    page.wait_for("Boolean(dialog.querySelector('[data-favorite=task-division]'))")
+    page.set_viewport(800, 620)
+    page.eval("dialog.querySelector('[data-favorite=task-division]').focus()")
+    press_enter(page)
+    page.wait_for("Boolean(dialog.querySelector('.workflow-plan-draft'))")
+    assert page.eval("dialog.scrollWidth <= dialog.clientWidth + 1")
+    assert not page.exceptions

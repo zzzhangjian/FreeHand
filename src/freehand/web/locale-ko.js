@@ -1762,6 +1762,7 @@ export default {
   "Finish reconciliation": "확인 완료",
   "Retry failed branches": "실패한 분기 재실행",
   "Reused results": "재사용한 결과",
+  "Update the service to edit trees or retry runs.": "작업 트리를 편집하거나 다시 실행하려면 서비스를 업데이트하세요.",
   "Delegate to": "위임 대상",
   "Reassign on failure": "실패 시 재할당",
   "Allow one subtask": "하위 작업 하나 허용",
