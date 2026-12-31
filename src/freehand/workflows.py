@@ -320,7 +320,14 @@ class Tasks:
                 raise TaskError("Task not found.", 404)
             events = db.execute("SELECT seq, kind, data FROM task_events WHERE task = ? AND seq > ? ORDER BY seq",
                                 (tid, after))
-            return {**self.public(row, True), "events": [
+            task = self.public(row, True)
+            if task.get("delegates"):
+                entries = db.execute("SELECT data FROM task_events WHERE task = ? AND kind = 'delegation' ORDER BY seq",
+                                     (tid,))
+                task["children"] = [json.loads(entry["data"]) for entry in entries]
+                if task["children"]:
+                    task["depth"] = max(child["depth"] for child in task["children"])
+            return {**task, "events": [
                 {"seq": evt["seq"], "kind": evt["kind"], **json.loads(evt["data"])} for evt in events]}
 
     def review(self, tid: str) -> None:
@@ -381,11 +388,17 @@ class Tasks:
                                     **{key: node_binding(value) for key, value in overrides.items()}}
             if "limits" in body:
                 data["limits"] = limits_for(plan, body["limits"])
+            delegates = body.get("delegates", [])
+            if not isinstance(delegates, list) or any(
+                    plan["id"] != "task-division" or key not in ("first", "second") for key in delegates):
+                raise TaskError("This role cannot delegate.", 409)
+            if delegates:
+                data["delegates"] = sorted(set(delegates))
             data["workflow"] = plan
             data["approval"] = body.get("approval", "ask")
             if data["approval"] not in ("ask", "auto", "full"):
                 raise TaskError("Choose an approval level.")
-        elif {"approval", "bindings", "coordinate", "limits"} & body.keys():
+        elif {"approval", "bindings", "coordinate", "limits", "delegates"} & body.keys():
             raise TaskError("Approval levels require a supported workflow.", 409)
         saved, project = json.dumps(data, sort_keys=True), str(cwd) if cwd else ""
         with self.lock:
@@ -511,7 +524,7 @@ class Tasks:
             return self.direct_model(f"{tid}-{key}-{attempt}", config)
 
         return PlanRun(data["workflow"], create, coordinated="bindings" in data, delivery=delivery,
-                       limits=data.get("limits"))
+                       limits=data.get("limits"), delegates=data.get("delegates", ()))
 
     def executor(self, tid: str, executor: str, connection: str | None, model: str | None, cwd: Path | None):
         if executor == "demo":
@@ -578,6 +591,9 @@ class Tasks:
 
         def progress(node_id: str, state: str, result: dict) -> None:
             with self.connect() as db:
+                if state == "pending" and "delegate" in result:
+                    self.event(db, tid, "delegation", {"id": node_id, **result,
+                                                       "binding": data["bindings"][result["parent"]]})
                 self.event(db, tid, "node", {"node": node_id, "status": state, "result": result})
 
         def on_call(key, parent, phase):

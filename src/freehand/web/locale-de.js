@@ -1967,6 +1967,9 @@ export default {
   "Node limit": "Knotenlimit",
   "Run limits": "Laufgrenzen",
   "Cost unknown": "Kosten unbekannt",
+  "Allow one subtask with the same executor and permissions":
+    "Eine Unteraufgabe mit demselben Ausführer und denselben Rechten erlauben",
+  "Waiting for subtask": "Warten auf Unteraufgabe",
   "Run workflow": "Workflow starten",
   "Model connection": "Modellverbindung",
   "$1 levels · $2 nodes": "$1 Ebenen · $2 Knoten",

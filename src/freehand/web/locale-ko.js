@@ -1748,6 +1748,8 @@ export default {
   "Node limit": "노드 제한",
   "Run limits": "실행 제한",
   "Cost unknown": "비용 알 수 없음",
+  "Allow one subtask with the same executor and permissions": "동일한 실행자와 권한으로 하위 작업 하나 허용",
+  "Waiting for subtask": "하위 작업 대기 중",
   "Run workflow": "워크플로 실행",
   "Model connection": "모델 연결",
   "$1 levels · $2 nodes": "$1단계 · 노드 $2개",

@@ -1178,13 +1178,13 @@ print(json.dumps({"type":"turn.completed"}))
 def test_desktop_task_runs_other_templates(client, chrome_page, template, depth, count, tmp_path):
     from repl_driver import wait_until
     from fakes import FakeResponses, say
-    from test_workflow_delivery import ACCEPT, BUILD, PASS, PATCH, PLAN, repo
+    from test_workflow_delivery import ACCEPT, BUILD, DELEGATE, PASS, PATCH, PLAN, repo
 
     if template == "feature-delivery":
         repo(client)
         steps = [PLAN, "spec", BUILD, PATCH, PASS, "tested", PASS, ACCEPT]
     elif template == "task-division":
-        steps = ['{"first":"research","second":"compare"}', "one", "two", ACCEPT]
+        steps = ['{"first":"research","second":"compare"}', DELEGATE, "two", "child output", "one", ACCEPT]
     else:
         steps = ['{"draft":"write","review":"critique","revise":"correct","verify":"check"}',
                  "initial draft", "checklist", "revision", PASS, ACCEPT]
@@ -1202,6 +1202,10 @@ def test_desktop_task_runs_other_templates(client, chrome_page, template, depth,
         page.wait_for(f"dialog.open && dialog.querySelectorAll('.workflow-route').length === {count}")
         levels = page.eval("[...dialog.querySelectorAll('.workflow-route')].map(e=>+e.dataset.depth)")
         assert max(levels) == depth
+        if template == "task-division":
+            page.eval("dialog.querySelector('[name=delegate][value=first]').click()")
+            page.eval("dialog.querySelector('[name=parallel]').value = 1")
+            count += 1
         page.eval("dialog.querySelector('textarea').value = 'Complete this goal'")
         page.eval("[...dialog.querySelectorAll('button')].find(b => b.textContent === 'Run workflow').click()")
         page.wait_for("Boolean(document.querySelector('.workflow-approval button'))")
@@ -1209,6 +1213,11 @@ def test_desktop_task_runs_other_templates(client, chrome_page, template, depth,
         page.eval("document.querySelector('.workflow-approval button').click()")
         page.wait_for("document.querySelector('.workflow-view .workflow-output')?.textContent === 'final result'")
         assert page.eval("document.querySelectorAll('.workflow-view [data-node]').length") == count
+        if template == "task-division":
+            child = "document.querySelector('.workflow-view [data-node=first-child]')"
+            assert page.eval(child + ".dataset.depth") == "3"
+            assert "independent calculation" in page.eval(child + ".textContent")
+            assert "child output" in page.eval(child + ".textContent")
         assert page.eval("document.querySelector('.workflow-progress').value") == count
         assert f"{len(steps)} / 16" in page.eval("document.querySelector('.workflow-approval').textContent")
         page.eval("document.querySelector('.workflow-navigation button').click()")

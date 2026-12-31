@@ -1937,6 +1937,9 @@ export default {
   "Node limit": "Batas simpul",
   "Run limits": "Batas eksekusi",
   "Cost unknown": "Biaya tidak diketahui",
+  "Allow one subtask with the same executor and permissions":
+    "Izinkan satu subtugas dengan pelaksana dan izin yang sama",
+  "Waiting for subtask": "Menunggu subtugas",
   "Run workflow": "Jalankan alur kerja",
   "Model connection": "Koneksi model",
   "$1 levels · $2 nodes": "$1 tingkat · $2 simpul",

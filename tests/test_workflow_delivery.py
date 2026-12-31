@@ -241,3 +241,85 @@ def test_disabled_revisions_preserve_failed_check(client):
         assert len(fake.requests) == len(steps)
     finally:
         fake.close()
+
+
+DELEGATE = '{"delegate":"check totals","reason":"independent calculation"}'
+
+
+def test_single_slot_delegation_inherits_route_and_resumes(client):
+    steps = ['{"first":"research","second":"compare"}', DELEGATE, "comparison", "verified totals",
+             "accepted totals", ACCEPT]
+    fake = FakeResponses([[say(s)] for s in steps])
+    try:
+        binding = {"executor": "model", "connection": "current", "model": "worker"}
+        task = start(client, fake, "task-division", approval="full", delegates=["first"],
+                     bindings={"first": binding}, limits={"parallel": 1})
+        task = finish(client, task)
+        assert task["status"] == "completed", task["result"]
+        assert [r["model"] for r in fake.requests] == ["lead", "worker", "lead", "worker", "worker", "lead"]
+        assert "verified totals" in str(fake.requests[4]["input"])
+        assert "accepted totals" in str(fake.requests[5]["input"])
+        assert "comparison" not in str(fake.requests[3]["input"])
+        replay = client.request(f"/api/tasks/{task['id']}?after={task['events'][-1]['seq']}")[1]
+        assert replay["depth"] == 3 and replay["children"][0]["binding"] == binding
+        assert replay["events"] == []
+        child = next(e for e in task["events"] if e.get("node") == "first-child")
+        assert child["result"]["parent"] == "first" and child["result"]["depth"] == 3
+        assert child["result"]["reason"] == "independent calculation"
+    finally:
+        fake.close()
+
+
+@pytest.mark.parametrize("roles,limits,request_text", [
+    ([], {}, DELEGATE), (["first"], {"depth": 2}, DELEGATE), (["first"], {"nodes": 3}, DELEGATE),
+    (["first"], {"calls": 3}, DELEGATE), (["first"], {}, '{"delegate":"a","reason":"b","executor":"codex"}'),
+])
+def test_reject_delegation_before_call(client, roles, limits, request_text):
+    fake = FakeResponses([[say('{"first":"research","second":"compare"}')], [say(request_text)], [say("other")]])
+    try:
+        task = start(client, fake, "task-division", approval="full", delegates=roles, limits={"parallel": 1, **limits})
+        task = finish(client, task)
+        assert task["status"] == "failed"
+        assert len(fake.requests) == 3
+        assert not any(e.get("node") == "first-child" for e in task["events"])
+    finally:
+        fake.close()
+
+
+def test_child_cannot_create_fourth_level(client):
+    steps = ['{"first":"research","second":"compare"}', DELEGATE, "comparison", DELEGATE]
+    fake = FakeResponses([[say(s)] for s in steps])
+    try:
+        task = start(client, fake, "task-division", approval="full", delegates=["first"], limits={"parallel": 1})
+        task = finish(client, task)
+        assert task["status"] == "failed" and len(task["children"]) == 1
+        assert task["depth"] == 3 and len(fake.requests) == 4
+        assert any(e.get("node") == "first" and e.get("status") == "blocked" for e in task["events"])
+    finally:
+        fake.close()
+
+
+def test_both_contributors_can_delegate_without_holding_worker_slots(client):
+    barrier = threading.Barrier(2)
+
+    def branch(request):
+        prompt = str(request["input"])
+        if "You may delegate" in prompt:
+            barrier.wait(timeout=5)
+            return [say(DELEGATE)]
+        if "Complete only this delegated" in prompt:
+            return [say("child evidence")]
+        assert "child evidence" in prompt
+        return [say("verified")]
+
+    steps = [[say('{"first":"research","second":"compare"}')], *([branch] * 6), [say(ACCEPT)]]
+    fake = FakeResponses(steps)
+    try:
+        task = start(client, fake, "task-division", approval="full", delegates=["first", "second"],
+                     limits={"nodes": 5, "calls": 8})
+        task = finish(client, task)
+        assert task["status"] == "completed", task["result"]
+        assert {c["parent"] for c in task["children"]} == {"first", "second"}
+        assert len(fake.requests) == 8
+    finally:
+        fake.close()

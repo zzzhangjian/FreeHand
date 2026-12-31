@@ -1922,6 +1922,8 @@ export default {
   "Node limit": "Düğüm sınırı",
   "Run limits": "Çalışma sınırları",
   "Cost unknown": "Maliyet bilinmiyor",
+  "Allow one subtask with the same executor and permissions": "Aynı yürütücü ve izinlerle bir alt göreve izin ver",
+  "Waiting for subtask": "Alt görev bekleniyor",
   "Run workflow": "İş akışını çalıştır",
   "Model connection": "Model bağlantısı",
   "$1 levels · $2 nodes": "$1 seviye · $2 düğüm",

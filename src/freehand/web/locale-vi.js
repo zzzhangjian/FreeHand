@@ -1916,6 +1916,9 @@ export default {
   "Node limit": "Giới hạn nút",
   "Run limits": "Giới hạn chạy",
   "Cost unknown": "Chưa rõ chi phí",
+  "Allow one subtask with the same executor and permissions":
+    "Cho phép một tác vụ con với cùng trình thực thi và quyền",
+  "Waiting for subtask": "Đang chờ tác vụ con",
   "Run workflow": "Chạy quy trình",
   "Model connection": "Kết nối mô hình",
   "$1 levels · $2 nodes": "$1 cấp · $2 nút",

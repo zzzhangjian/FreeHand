@@ -1744,6 +1744,8 @@ export default {
   "Node limit": "ノード数上限",
   "Run limits": "実行制限",
   "Cost unknown": "費用不明",
+  "Allow one subtask with the same executor and permissions": "同じ実行者と権限でサブタスクを 1 件許可",
+  "Waiting for subtask": "サブタスクを待機中",
   "Run workflow": "ワークフローを実行",
   "Model connection": "モデル接続",
   "$1 levels · $2 nodes": "$1 階層 · $2 ノード",

@@ -61,3 +61,6 @@
 }
 .workflow-review-nodes [data-status="failed"] > summary { color: var(--red); }
 .workflow-review-nodes [data-status="running"] { border-inline-start: 3px solid var(--ink); }
+.workflow-form .workflow-delegate { display: flex; grid-column: 1 / -1; align-items: center; gap: 8px; }
+.workflow-delegate input { order: -1; width: auto; }
+.workflow-review-nodes summary { overflow-wrap: anywhere; }

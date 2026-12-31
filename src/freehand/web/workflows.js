@@ -279,6 +279,8 @@
     revisions: ["Revisions", 1], depth: ["Maximum depth", 3], nodes: ["Node limit", 8],
   };
 
+  const delegateLabel = "Allow one subtask with the same executor and permissions";
+
   function workflowRoutes(plan, capability, initial, field) {
     const profiles = capability.connections.filter((item) => item.supported);
     const container = el("section", "workflow-review-nodes");
@@ -325,6 +327,16 @@
       mode.addEventListener("change", update);
       profile.addEventListener("change", update);
       row.append(el("legend", "raw", localized(node, "role")), mode, connectionField, modelField);
+      if (plan.id === "task-division" && !lead) {
+        const check = el("input");
+        check.type = "checkbox";
+        check.checked = initial.template === plan.id && Boolean(initial.delegates?.includes(node.id));
+        check.value = node.id;
+        check.name = "delegate";
+        const permission = field(tr(delegateLabel), check);
+        permission.className = "workflow-delegate";
+        row.append(permission);
+      }
       container.append(row);
       controls.set(node.id, { mode, read: () => ({ executor: mode.value,
         connection: external.includes(mode.value) ? null : profile.value, model: model.value.trim() }) });
@@ -335,11 +347,13 @@
       for (const [key, control] of controls) {
         if (key !== "lead" && control.mode.value !== "inherit") bindings[key] = control.read();
       }
-      return { ...lead, bindings };
+      const delegates = [...container.querySelectorAll("[name=delegate]:checked")].map(input => input.value);
+      return { ...lead, bindings, delegates };
     };
     const scope = el("p", "muted");
     function refresh() {
-      const { bindings, ...lead } = read();
+      const { bindings, executor } = read();
+      const lead = { executor };
       const fixed = plan.id === "code-review" && lead.executor === "model" && !Object.keys(bindings).length;
       scope.textContent = workflowScope(plan, fixed ? null : { lead, ...bindings });
       return [...controls.values()].some(({ mode }) => !mode.value || mode.selectedOptions[0]?.disabled);
@@ -646,7 +660,9 @@
       row.details.scrollIntoView({ block: "nearest" });
       jump.value = "";
     });
-    const nodeStatus = { ...labels, pending: "Awaiting dependencies", blocked: "Blocked" };
+    let addNode;
+    const nodeStatus = { ...labels, waiting: "Waiting for subtask",
+      pending: "Awaiting dependencies", blocked: "Blocked" };
     materials.hidden = true;
     materials.append(el("summary", "", "Materials"), materialText);
     const toolStatus = el("p", "muted workflow-tool");
@@ -677,6 +693,10 @@
           el("p", "raw", task.bindings ? tr(levels[task.approval])
             : [tr(levels[task.approval]), task.connection, task.model].join(" · ")),
           el("p", "muted", workflowScope(plan, task.bindings)), templateNodes(plan, task.bindings));
+        if (task.delegates?.length) {
+          const roles = plan.nodes.filter(n => task.delegates.includes(n.id)).map(n => localized(n, "role"));
+          approval.append(el("p", "raw", roles.join(", ") + " · " + tr(delegateLabel)));
+        }
         if (task.limits) {
           approval.append(el("p", "muted raw", Object.entries(limits).map(([key, [label]]) =>
             tr(label) + " " + task.limits[key]).join(" · ")), spending);
@@ -705,7 +725,7 @@
               .filter(([key]) => key !== "lead" && !task.inherited?.includes(key)));
             await templateDraft(task.project, task.source, templateRef(plan), "",
               { goal, materials, executor, connection, model, template: plan.id, bindings: overrides,
-                limits: task.limits });
+                limits: task.limits, delegates: task.delegates });
           }
         } catch (failure) {
           error.textContent = failure.message;
@@ -741,7 +761,7 @@
         };
         toolbar.append(meter, count, jump, toggle);
         nodes.append(toolbar);
-        for (const node of task.workflow.nodes) {
+        addNode = (node) => {
           const details = el("details", "workflow-template"), title = el("summary", "raw");
           const content = el("pre", "workflow-preview-text raw");
           const state = task.status === "stopped" ? nodeStatus.stopped : nodeStatus.pending;
@@ -750,14 +770,19 @@
           hierarchy(task.workflow, node, details);
           details.dataset.node = node.id;
           details.append(title);
-          if (task.bindings) details.append(el("p", "muted raw", routeLabel(task.bindings[node.id])));
+          if (task.bindings) {
+            details.append(el("p", "muted raw", routeLabel(task.bindings[node.id] || task.bindings[node.parent])));
+          }
+          if (node.reason) details.append(el("p", "workflow-goal raw", node.reason));
           details.append(content);
-          nodes.append(details);
+          if (node.reason) nodeRows.get(node.parent).details.after(details);
+          else nodes.append(details);
           const option = new Option(role, node.id);
           jump.append(option);
           details.addEventListener("toggle", sync);
           nodeRows.set(node.id, { title, content, role, details, option, state: "pending" });
-        }
+        };
+        task.workflow.nodes.forEach(addNode);
         sync();
       }
       for (const evt of task.events) {
@@ -779,6 +804,12 @@
           toolStatus.hidden = false;
           toolStatus.textContent = [nodeRows.get(evt.node)?.role, tr("Tool $1", evt.name)].filter(Boolean).join(" · ");
         }
+        if (evt.kind === "delegation" && !nodeRows.has(evt.id)) {
+          const { parent, delegate, reason } = evt;
+          addNode({ id: evt.id, parent, role: delegate, role_zh: delegate, reason });
+          meter.max = nodeRows.size;
+          nodes.querySelector("h2").textContent = tr("$1 levels · $2 nodes", evt.depth, nodeRows.size);
+        }
         if (evt.kind === "node" && nodeRows.has(evt.node)) {
           const row = nodeRows.get(evt.node);
           row.state = evt.status;
@@ -786,7 +817,7 @@
           const result = evt.result;
           const usage = result.usage;
           const decision = result.decision;
-          let report = result.output;
+          let report = evt.status === "waiting" ? null : result.output;
           if (decision?.revise) {
             report = [tr("Review feedback"), nodeRows.get(decision.revise)?.role, decision.feedback].join(" · ");
           } else if (decision) {

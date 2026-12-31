@@ -1669,6 +1669,8 @@
     "Node limit": "节点上限",
     "Run limits": "运行限制",
     "Cost unknown": "费用未知",
+    "Allow one subtask with the same executor and permissions": "允许使用相同执行者和权限委派一个子任务",
+    "Waiting for subtask": "等待子任务",
     "Run workflow": "运行工作流",
     "Model connection": "模型连接",
     "$1 levels · $2 nodes": "$1 层 · $2 个节点",

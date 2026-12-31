@@ -79,8 +79,29 @@ def lead_response(text, phase, targets=TARGETS["code-review"]):
     raise TaskError("The lead returned an invalid plan or decision. Check its structured output support.")
 
 
+DELEGATE = (
+    ' You may delegate one narrower part of this assignment within the same permissions. '
+    'To request it return only {"delegate":"specific goal","reason":"why needed"} with strings up to 1000 '
+    'characters. Otherwise complete the assignment directly.'
+)
+
+
+def delegation(text):
+    try:
+        obj = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(obj, dict) or "delegate" not in obj:
+        return None
+    if set(obj) != {"delegate", "reason"} or not all(valid_text(v) for v in obj.values()):
+        raise TaskError("Delegation requires a goal and reason. Permission or executor overrides are forbidden.")
+    return obj
+
+
 class PlanRun:
-    def __init__(self, plan, create, coordinated, delivery=None, limits=None):
+    def __init__(self, plan, create, coordinated, delivery=None, limits=None, delegates=()):
+        self.delegates = set(delegates)
+        self.children = {}
         self.limits = limits or DEFAULTS
         self.budget = CallBudget(self.limits["calls"])
         self.kind = plan["id"]
@@ -128,7 +149,30 @@ class PlanRun:
             progress(parent, "running", plan)
             return True
 
+        resumes = {}
+        reserved = {}
+
+        def schedule_child(parent, request):
+            if parent not in self.delegates or parent in self.children.values():
+                raise TaskError("Delegation is disabled for this role or already used.")
+            if self.limits["depth"] < 3 or len(nodes) + len(self.children) >= self.limits["nodes"]:
+                raise TaskError("Delegation exceeds the depth or node limit.")
+            child = parent + "-child"
+            self.budget.reserve(parent, 2)
+            reserved[child] = reserved[parent] = parent
+            self.children[child] = parent
+            self.parents[child] = parent
+            resumes[parent] = child
+            focus[child] = request["delegate"]
+            progress(child, "pending", {"parent": parent, "depth": 3, **request})
+            pending[child] = {"dependencies": []}
+            pending[parent] = {"dependencies": [child]}
+
         def prepare(key):
+            if key in self.children:
+                return "child", ("Complete only this delegated subtask. Do not delegate further."), {
+                    "assignment": focus[key], "parent_assignment": focus[self.children[key]]}
+
             evidence = {dep: results[dep]["output"] for dep in self.inputs(key)}
             for dep in list(evidence):
                 if "passed" in results[dep]:
@@ -156,6 +200,13 @@ class PlanRun:
                 if revision and revision["revise"] == key:
                     phase = "revision"
                     evidence.update(previous=previous, feedback=revision["feedback"])
+            if key in resumes:
+                phase = "resume"
+                child = resumes.pop(key)
+                evidence.update(assignment=focus[child], child_result=results[child]["output"])
+                instruction += " Evaluate the child result and complete your assignment without further delegation."
+            elif key in self.delegates and key not in self.children.values() and self.limits["depth"] >= 3:
+                instruction += DELEGATE
             return phase, instruction, evidence
 
         pending = dict(nodes)
@@ -191,7 +242,8 @@ class PlanRun:
                         phase, instruction, evidence = prepare(key)
                         attempts[key] = attempts.get(key, 0) + 1
                         progress(key, "running", {"phase": phase, "attempt": attempts[key]})
-                        future = pool.submit(self.run_node, key, phase, instruction, goal, evidence, emit, tool)
+                        future = pool.submit(self.run_node, key, phase, instruction, goal, evidence, emit, tool,
+                                             reserved.pop(key, None))
                         running[future] = key
                     else:
                         continue
@@ -205,6 +257,16 @@ class PlanRun:
                     calls.append(result)
                     if self.cancelled.is_set():
                         status, result = "stopped", {}
+                    if status == "completed" and self.kind == "task-division" and key != "lead":
+                        try:
+                            request = delegation(result["output"])
+                            if request:
+                                schedule_child(key, request)
+                                progress(key, "waiting", result)
+                                continue
+                        except TaskError as exc:
+                            status = "failed"
+                            result["error"] = str(exc)
                     if status == "completed" and key == "lead":
                         failed = [f"{k}: {v['output']}" for k, v in results.items() if v.get("passed") is False]
                         if failed and (revision or not allow_revision):
@@ -224,6 +286,8 @@ class PlanRun:
                                 progress(affected, "pending", {"phase": "invalidated"})
                             continue
                     record(key, status, **result)
+        for parent in reserved.values():
+            self.budget.settle(parent, started=False)
         if self.cancelled.is_set():
             raise Cancelled()
         summary = results["lead"]
@@ -258,14 +322,15 @@ class PlanRun:
         collect(key)
         return [k for k in nodes if k in keys]
 
-    def run_node(self, key, phase, instruction, goal, evidence, emit, tool):
+    def run_node(self, key, phase, instruction, goal, evidence, emit, tool, reservation=None):
         try:
-            if self.cancelled.is_set():
-                raise Cancelled()
-            parent = self.parents[key]
-            self.budget.reserve(parent)
+            parent = reservation or self.parents[key]
+            if reservation is None:
+                self.budget.reserve(parent)
             try:
-                runner = self.create(key, f"{phase}-{self.round}")
+                if self.cancelled.is_set():
+                    raise Cancelled()
+                runner = self.create(self.children.get(key, key), f"{phase}-{self.round}")
                 with self.lock:
                     if self.cancelled.is_set():
                         raise Cancelled()

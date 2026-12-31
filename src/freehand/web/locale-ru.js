@@ -1930,6 +1930,9 @@ export default {
   "Node limit": "Лимит узлов",
   "Run limits": "Ограничения запуска",
   "Cost unknown": "Стоимость неизвестна",
+  "Allow one subtask with the same executor and permissions":
+    "Разрешить одну подзадачу с тем же исполнителем и правами",
+  "Waiting for subtask": "Ожидание подзадачи",
   "Run workflow": "Запустить процесс",
   "Model connection": "Подключение модели",
   "$1 levels · $2 nodes": "Уровней: $1 · Узлов: $2",

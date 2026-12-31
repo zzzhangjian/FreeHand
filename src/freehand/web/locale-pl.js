@@ -1936,6 +1936,9 @@ export default {
   "Node limit": "Limit węzłów",
   "Run limits": "Limity wykonania",
   "Cost unknown": "Koszt nieznany",
+  "Allow one subtask with the same executor and permissions":
+    "Zezwól na jedno podzadanie z tym samym wykonawcą i uprawnieniami",
+  "Waiting for subtask": "Oczekiwanie na podzadanie",
   "Run workflow": "Uruchom przepływ",
   "Model connection": "Połączenie modelu",
   "$1 levels · $2 nodes": "Poziomy: $1 · Węzły: $2",

@@ -1987,6 +1987,9 @@ export default {
   "Node limit": "Limite de nœuds",
   "Run limits": "Limites d’exécution",
   "Cost unknown": "Coût inconnu",
+  "Allow one subtask with the same executor and permissions":
+    "Autoriser une sous-tâche avec le même exécutant et les mêmes droits",
+  "Waiting for subtask": "En attente de la sous-tâche",
   "Run workflow": "Lancer le flux",
   "Model connection": "Connexion au modèle",
   "$1 levels · $2 nodes": "$1 niveaux · $2 nœuds",

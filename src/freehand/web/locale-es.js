@@ -1948,6 +1948,8 @@ export default {
   "Node limit": "Límite de nodos",
   "Run limits": "Límites de ejecución",
   "Cost unknown": "Coste desconocido",
+  "Allow one subtask with the same executor and permissions": "Permitir una subtarea con el mismo ejecutor y permisos",
+  "Waiting for subtask": "Esperando la subtarea",
   "Run workflow": "Ejecutar flujo",
   "Model connection": "Conexión del modelo",
   "$1 levels · $2 nodes": "$1 niveles · $2 nodos",

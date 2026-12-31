@@ -1971,6 +1971,9 @@ export default {
   "Node limit": "Limite nodi",
   "Run limits": "Limiti di esecuzione",
   "Cost unknown": "Costo sconosciuto",
+  "Allow one subtask with the same executor and permissions":
+    "Consenti una sottoattività con lo stesso esecutore e gli stessi permessi",
+  "Waiting for subtask": "In attesa della sottoattività",
   "Run workflow": "Avvia flusso",
   "Model connection": "Connessione al modello",
   "$1 levels · $2 nodes": "$1 livelli · $2 nodi",
