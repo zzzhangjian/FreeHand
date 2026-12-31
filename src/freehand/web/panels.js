@@ -480,6 +480,72 @@
     if (key === "changes") return guard(showChanges)();
     return window.freehandWorkbench.open(key);
   }
+  function conversationTabs() {
+    const strip = el("nav", "conversation-tabs");
+    strip.setAttribute("aria-label", tr("Conversations"));
+    const active = $("head").querySelector(".head-context");
+    active.before(strip);
+    strip.append(active);
+    const key = "workfreehand.tabs";
+    let ids = [];
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(key));
+      if (Array.isArray(saved)) ids = [...new Set(saved.filter(id => typeof id === "string" && /^[\w-]+$/.test(id)))];
+    } catch { /* Session storage may be disabled. */ }
+    const names = new Map();
+    const closeTab = guard(async id => {
+      if (id === view.session) {
+        const index = ids.indexOf(id);
+        const next = ids[index + 1] || ids[index - 1];
+        if (next) {
+          await openSession(next);
+          if (view.session !== next) return;
+        } else clearSession();
+      }
+      ids = ids.filter(item => item !== id);
+      names.delete(id);
+      render();
+    });
+    let last = "";
+    function render() {
+      const current = view.session;
+      if (current && !ids.includes(current)) ids.push(current);
+      if (current && view.state) names.set(current, view.state.title);
+      if (view.overview) {
+        for (const group of sessionGroups(view.overview)) {
+          for (const row of group.sessions || []) if (ids.includes(row.id) && row.id !== current) {
+            names.set(row.id, row.title);
+          }
+        }
+      }
+      const signature = JSON.stringify([current, ids, ids.map(id => names.get(id))]);
+      if (signature === last) return;
+      last = signature;
+      try { sessionStorage.setItem(key, JSON.stringify(ids)); } catch { /* Keep the open tabs in memory. */ }
+      for (const tab of strip.querySelectorAll(".session-tab")) tab.remove();
+      active.querySelector(".tab-close")?.remove();
+      for (const [index, id] of ids.entries()) {
+        const name = names.get(id) || tr("New conversation") + " " + (index + 1);
+        const tab = id === current ? active : el("div", "session-tab");
+        if (tab !== active) {
+          const pick = button("tab-pick raw", name, name);
+          pick.addEventListener("click", guard(() => openSession(id)));
+          tab.append(pick);
+          if (!current || index < ids.indexOf(current)) active.before(tab);
+          else strip.append(tab);
+        }
+        const remove = button("tab-close", tr("Close") + " · " + name, icon("close"));
+        remove.addEventListener("click", () => closeTab(id));
+        tab.append(remove);
+        tab.dataset.session = id;
+      }
+      if (!current) delete active.dataset.session;
+      active.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    addEventListener("freehand-state", render);
+    render();
+    return strip;
+  }
   const panelIcons = { changes: "code", files: "folder", git: "gitbranch", preview: "globe" };
   if (desktop) {
     const rail = el("nav", "workspace-rail");
@@ -502,7 +568,7 @@
     $("side").append(rail);
     const create = button("icon workspace-create", tr("New conversation"), icon("plus"));
     create.addEventListener("click", () => $("new").click());
-    $("head").querySelector(".head-context").after(create);
+    conversationTabs().after(create);
   }
   function drawTabs(kind) {
     const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.panel : null;

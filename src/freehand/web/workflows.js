@@ -800,9 +800,9 @@
     }).catch(() => { host.hidden = true; });
   }
 
-  async function draft(project, source = null, selection = "") {
+  async function draft(project, source = null, selection = "", bot = null) {
     if (view.overview?.workflow_error) return toast(compatibility());
-    const key = draftKey(project, source);
+    const key = draftKey(project, source) + (bot ? ":" + bot : "");
     const previous = recall(key, {}) || {};
     if (previous.template) {
       const { template, version, tree } = previous;
@@ -835,7 +835,9 @@
           || (external.includes(id) && !capable.tools.some((tool) => tool.id === id && tool.execution === "read_only"));
         return o;
       }));
-      mode.value = Object.hasOwn(executors, previous.executor) ? previous.executor : profiles.length ? "model" : "demo";
+      mode.value = bot || (Object.hasOwn(executors, previous.executor)
+        ? previous.executor : profiles.length ? "model" : "demo");
+      mode.disabled = Boolean(bot);
       profile.append(...profiles.map((p) => option(p.id, p.name)));
       const wanted = previous.connection || capable.active_connection;
       if (profiles.some((p) => p.id === wanted)) profile.value = wanted;
@@ -926,8 +928,8 @@
       error.setAttribute("role", "alert");
       sync();
       const suggestions = el("section", "workflow-suggestions");
-      suggestions.hidden = !project;
-      if (project) suggestWorkflows(goal, suggestions, project, plan => {
+      suggestions.hidden = !project || Boolean(bot);
+      if (project && !bot) suggestWorkflows(goal, suggestions, project, plan => {
         if (submitting) return;
         remember();
         done({ plan });
@@ -1487,7 +1489,31 @@
     meter.hidden = true;
     $("send").before(meter);
   }
+  const bots = el("section", "workspace-bots");
+  if (desktop) {
+    const toggle = button("Bots", () => {
+      list.hidden = !list.hidden;
+      toggle.setAttribute("aria-expanded", String(!list.hidden));
+      keep("workfreehand.bots.folded", list.hidden);
+    }, "bots-toggle");
+    const list = el("div", "bots-list");
+    list.hidden = recall("workfreehand.bots.folded", false) === true;
+    toggle.setAttribute("aria-expanded", String(!list.hidden));
+    toggle.append(icon("down"));
+    for (const id of ["freehand", ...external]) {
+      const entry = button(executors[id], () => {
+        const project = view.session ? view.state?.project : place();
+        void draft(project ?? null, view.session, "", id);
+      }, "bot-entry");
+      entry.dataset.bot = id;
+      entry.prepend(el("span", "bot-avatar", executors[id][0]));
+      list.append(entry);
+    }
+    bots.append(toggle, list);
+    $("sessions").before(bots);
+  }
   const controls = () => {
+    bots.hidden = !enabled();
     fromChat.hidden = !enabled();
     if (desktop) {
       fromChat.title = tr("New task");

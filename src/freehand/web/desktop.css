@@ -145,3 +145,25 @@
 .desktop #drawer .file-row .file-name.btn { font-size: var(--text-s); padding-block: 4px; }
 .desktop .you > .text { background: light-dark(#f0f0f0, #323236); border-radius: var(--radius-xl); }
 .desktop #dock > *, .desktop #log > * { max-width: 736px; }
+
+.conversation-tabs { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto;
+  scrollbar-width: none; -webkit-app-region: no-drag; }
+.desktop .conversation-tabs > div { display: flex; align-items: center; gap: 6px; flex: none;
+  max-width: min(220px, 38vw); padding: 3px 6px 3px 10px; border-radius: var(--radius-m); }
+.session-tab:hover, .tab-close:hover { background: var(--press); }
+.tab-pick { font-size: var(--text-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-close { display: grid; place-items: center; flex: none; width: 20px; height: 20px;
+  color: var(--muted); border-radius: var(--radius-xs); }
+.tab-close .i, .bots-toggle .i { width: 13px; height: 13px; }
+.workflow-open #head > :is(.conversation-tabs, .workspace-create) { display: none; }
+.workspace-bots { flex: none; border-bottom: 1px solid var(--hair); padding-bottom: 5px; }
+.bots-toggle, .bot-entry { display: flex; align-items: center; width: 100%; gap: 9px; padding: 5px 8px;
+  border-radius: var(--radius-m); font-size: var(--text-m); }
+.bots-toggle { justify-content: space-between; color: var(--muted); font-weight: 600; font-size: var(--text-s); }
+.bots-toggle[aria-expanded="false"] .i { transform: rotate(-90deg); }
+.bots-list { max-height: min(190px, 24vh); overflow-y: auto; }
+.bot-entry:hover, .bots-toggle:hover { background: var(--hover); }
+.bot-avatar { display: grid; place-items: center; width: 25px; height: 25px; background: #dcebe2; color: #21533c;
+  border-radius: var(--radius-m); font-weight: 600; }
+.bot-entry:nth-child(even) .bot-avatar { background: #dae6fa; color: #24477a; }
+.bot-entry:nth-child(3n) .bot-avatar { background: #f8dfcd; color: #874413; }

@@ -1458,3 +1458,31 @@ def test_desktop_task_favorite_keyboard_at_narrow_width(client, chrome_page):
     page.wait_for("Boolean(dialog.querySelector('.workflow-plan-draft'))")
     assert page.eval("dialog.scrollWidth <= dialog.clientWidth + 1")
     assert not page.exceptions
+
+
+def test_desktop_conversation_tabs_and_bot_drafts(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(1440, 860)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    first, second = wb.create(client), wb.create(client)
+    start(page, client, first)
+    page.wait_for("document.querySelectorAll('.bot-entry').length === 5 && "
+                  "!document.querySelector('.workspace-bots').hidden")
+    page.eval("$('input').value = 'first draft'; $('input').dispatchEvent(new Event('input'))")
+    page.eval(f"void openSession('{second}')")
+    page.wait_for("document.querySelectorAll('.conversation-tabs [data-session]').length === 2")
+    click_control(page, ".tab-pick")
+    page.wait_for(f"view.session === '{first}' && $('input').value === 'first draft'")
+    click_control(page, ".head-context .tab-close")
+    page.wait_for(f"view.session === '{second}' && !document.querySelector('.session-tab')")
+    assert client.request(f"/api/sessions/{first}")[0] == 200
+    for bot, expected in [("pi", ""), ("codex", ""), ("pi", "review")]:
+        click_control(page, f'[data-bot="{bot}"]')
+        page.wait_for("$('dialog').open && Boolean(document.querySelector('.workflow-form select'))")
+        assert page.eval("document.querySelector('.workflow-form select').value") == bot
+        assert page.eval("document.querySelector('.workflow-form textarea').value") == expected
+        page.eval("""var botField = document.querySelector('.workflow-form textarea');
+            botField.value = 'review';
+            botField.dispatchEvent(new Event('input', {bubbles:true})); $('dialog').close()""")
+        page.wait_for("!$('dialog').open")
+    assert not page.exceptions
