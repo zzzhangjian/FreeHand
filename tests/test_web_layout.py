@@ -196,6 +196,28 @@ def test_desktop_task_keeps_unavailable_executor_in_draft(client, chrome_page, m
     assert not page.exceptions
 
 
+def test_desktop_task_history_loads_older_project_tasks(client, chrome_page):
+    tasks = client.hub.tasks
+    project = str(client.hub.cwd)
+    with tasks.connect() as db:
+        db.executemany("""INSERT INTO tasks VALUES (?, ?, ?, 'completed', ?, ?, NULL, '{}', '{}')""", [
+            (f"00000000-0000-0000-0000-{i:012d}", project, i, tasks.owner, f"Review {i}") for i in range(61)
+        ])
+    page = chrome_page
+    page.set_viewport(1280, 800)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('en')")
+    page.wait_for("[...document.querySelectorAll('#project-list button')].some(b => b.textContent === 'View tasks')")
+    page.eval("[...document.querySelectorAll('#project-list button')].find(b => b.textContent === 'View tasks').click()")
+    page.wait_for("document.querySelectorAll('.workflow-panel .workflow-row').length === 60")
+    page.eval("document.querySelector('.workflow-panel button.all').click()")
+    page.wait_for("document.querySelectorAll('.workflow-panel .workflow-row').length === 61")
+    assert page.eval("document.querySelector('.workflow-panel .workflow-row:last-child .name').textContent") == "Review 0"
+    assert not page.eval("Boolean(document.querySelector('.workflow-panel button.all'))")
+    assert not page.exceptions
+
+
 def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, chrome_page):
     from test_no_project import record
 

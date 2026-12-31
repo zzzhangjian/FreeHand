@@ -1299,11 +1299,14 @@ class Handler(BaseHTTPRequestHandler):
             offset = query.get("offset", "0")
             if not re.fullmatch(r"\d{1,8}", offset):
                 raise ApiError(400, "Invalid task offset.")
+            before = query.get("before", "")
+            if before and not re.fullmatch(r"[a-fA-F0-9-]{36}", before):
+                raise ApiError(400, "Invalid task position.")
             all_projects = query.get("all") == "1"
             project = hub.location(query) if not all_projects else None
-            self.json({"items": hub.tasks.list(str(project) if project else None, all_projects=all_projects,
-                                             query=query.get("q", ""), offset=int(offset),
-                                             source=query.get("source", ""))})
+            self.json(hub.tasks.page(str(project) if project else None, all_projects=all_projects,
+                                     query=query.get("q", ""), offset=int(offset), source=query.get("source", ""),
+                                     before=before))
         elif parts == ["api", "task-executors"]:
             self.json(workflows.capabilities())
         elif len(parts) == 3 and parts[:2] == ["api", "tasks"]:

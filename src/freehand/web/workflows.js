@@ -95,21 +95,22 @@
     box.append(filter, list);
     openDrawer("workflow", tr("Tasks"), [], [box]);
     let revision = 0;
-    const load = async (offset = 0) => {
+    const load = async (before = "") => {
       const request = ++revision;
-      const params = new URLSearchParams({ offset, q: filter.value });
+      const params = new URLSearchParams({ q: filter.value });
+      if (before) params.set("before", before);
       if (project === null) params.set("no_project", "1"); else params.set("cwd", project);
       if (source) params.set("source", source);
-      const { items } = await api(`/api/tasks?${params}`).catch((error) => {
+      const { items, next_before } = await api(`/api/tasks?${params}`).catch((error) => {
         if (request === revision) list.replaceChildren(el("p", "", error.message));
         return {};
       });
       if (!items || request !== revision || !box.isConnected) return;
-      if (!offset) list.replaceChildren();
+      if (!before) list.replaceChildren();
       list.querySelector(".all")?.remove();
       list.append(...items.map(taskRow));
-      if (!offset && !items.length) list.append(el("p", "", "No tasks yet"));
-      if (items.length === 60) list.append(button("Load more", () => load(offset + items.length), "all"));
+      if (!before && !items.length) list.append(el("p", "", "No tasks yet"));
+      if (next_before) list.append(button("Load more", () => load(next_before), "all"));
     };
     filter.addEventListener("input", () => load());
     void load();

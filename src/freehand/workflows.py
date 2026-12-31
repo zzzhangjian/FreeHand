@@ -23,6 +23,7 @@ from freehand.workbench import WorkbenchError
 
 ACTIVE = ("running", "stopping")
 INPUT_LIMIT = 32_000
+PAGE_SIZE = 60
 TOOLS = {
     "codex": (("exec", "--help"), ("--json", "--model")),
     "claude": (("--help",), ("--print", "--output-format")),
@@ -160,31 +161,49 @@ class Tasks:
                 "title": row["title"], "status": status, "source": row["source"],
                 **({**json.loads(row["input"]), "depth": 1, "result": json.loads(row["result"])} if detail else {})}
 
-    def list(self, project: str | None = None, *, all_projects: bool = False, query: str = "",
-             offset: int = 0, source: str = "") -> list[dict]:
+    def page(self, project: str | None = None, *, all_projects: bool = False, query: str = "",
+             offset: int = 0, source: str = "", before: str = "") -> dict:
         if not self.path.exists():
-            return []
-        where = "1" if all_projects else "project = ?"
+            return {"items": [], "next_before": None}
+        filters = [] if all_projects else ["project = ?"]
         args = [] if all_projects else [project or ""]
+        if source:
+            filters.append("source = ?")
+            args.append(source)
+        if query:
+            filters.append("instr(workflow_casefold(title), ?) > 0")
+            args.append(query.casefold())
+        if before:
+            filters.append("(created, id) < (SELECT created, id FROM tasks WHERE id = ?)")
+            args.append(before)
+        where = " AND ".join(filters) or "1"
         with self.connect() as db:
-            rows = db.execute(f"SELECT {TASK_SUMMARY} FROM tasks WHERE {where} ORDER BY created DESC", args)
+            if query:
+                db.create_function("workflow_casefold", 1, str.casefold, deterministic=True)
+            rows = db.execute(f"""SELECT {TASK_SUMMARY} FROM tasks WHERE {where}
+                                  ORDER BY created DESC, id DESC LIMIT ? OFFSET ?""", [*args, PAGE_SIZE + 1, offset])
             items = [self.public(row) for row in rows]
-        matches = [item for item in items if (not source or item["source"] == source)
-                   and query.casefold() in item["title"].casefold()]
-        return matches[offset:offset + 60]
+        next_before = items[PAGE_SIZE - 1]["id"] if len(items) > PAGE_SIZE else None
+        return {"items": items[:PAGE_SIZE], "next_before": next_before}
 
     def sidebar(self) -> dict:
         groups: dict[str, dict] = {}
         if not self.path.exists():
             return groups
         with self.connect() as db:
-            for row in db.execute(f"SELECT {TASK_SUMMARY} FROM tasks ORDER BY created DESC"):
-                item = self.public(row)
-                group = groups.setdefault(row["project"], {"items": [], "active": 0, "count": 0})
-                group["count"] += 1
-                group["active"] += item["status"] in ACTIVE
-                if len(group["items"]) < 60 or item["status"] in ACTIVE:
-                    group["items"].append(item)
+            rows = db.execute(f"""
+                WITH ranked AS (
+                    SELECT {TASK_SUMMARY}, (owner = ? AND status IN (?, ?)) AS live,
+                           row_number() OVER (PARTITION BY project ORDER BY created DESC, id DESC) AS position,
+                           count(*) OVER (PARTITION BY project) AS total
+                    FROM tasks
+                )
+                SELECT * FROM ranked WHERE position <= ? OR live ORDER BY created DESC, id DESC
+            """, (self.owner, *ACTIVE, PAGE_SIZE))
+            for row in rows:
+                group = groups.setdefault(row["project"], {"items": [], "active": 0, "count": row["total"]})
+                group["active"] += row["live"]
+                group["items"].append(self.public(row))
         return groups
 
     def detail(self, tid: str, after: int = 0) -> dict:

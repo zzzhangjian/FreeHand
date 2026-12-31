@@ -4,6 +4,7 @@ import threading
 import json
 import sys
 from uuid import uuid4
+from urllib.parse import urlencode
 
 import pytest
 
@@ -58,6 +59,52 @@ def test_project_index_and_source_conversation(client, tmp_path):
     path = f"/api/tasks/{body['id']}"
     wait_until(lambda: client.request(path)[1]["status"] == "completed")
     assert workflows.Tasks().detail(body["id"])["result"]["output"].startswith("Sample review")
+
+
+def test_task_pages_filter_before_slicing_and_keep_active_tasks_visible(client, tmp_path):
+    tasks = client.hub.tasks
+    project = str(client.hub.cwd)
+    other = tmp_path / "another-project"
+    other.mkdir()
+    with tasks.connect() as db:
+        db.executemany("""INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, '{}', '{}')""", [
+            (f"00000000-0000-0000-0000-{i:012d}", project, 10, "completed", tasks.owner, "Straße", "source")
+            for i in range(60)
+        ])
+        db.executemany("""INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, '{}', '{}')""", [
+            (f"00000000-0000-0000-0001-{i:012d}", project, 20, "completed", tasks.owner, "Other", "source")
+            for i in range(60)
+        ])
+        old_id, active_id, other_id = (str(uuid4()) for _ in range(3))
+        db.executemany("""INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, '{}', '{}')""", [
+            (old_id, project, 0, "running", "old-service", "Straße", "source"),
+            (active_id, project, 1, "stopping", tasks.owner, "Straße", "different-source"),
+            (other_id, str(other), 99, "running", tasks.owner, "Straße", "source"),
+        ])
+
+    def page(**params):
+        return client.request("/api/tasks?" + urlencode({"cwd": project, "q": "STRASSE", "source": "source", **params}))
+
+    status, first = page()
+    assert status == 200 and len(first["items"]) == 60
+    expected = [f"00000000-0000-0000-0000-{i:012d}" for i in reversed(range(60))]
+    assert [task["id"] for task in first["items"]] == expected
+    assert first["next_before"] == expected[-1]
+    assert page(offset=60)[1]["items"][0]["id"] == old_id
+
+    with tasks.connect() as db:
+        db.execute("""INSERT INTO tasks VALUES (?, ?, 30, 'completed', ?, 'Straße', 'source', '{}', '{}')""",
+                   (str(uuid4()), project, tasks.owner))
+
+    status, last = page(before=first["next_before"])
+    assert status == 200 and last["next_before"] is None
+    assert [(task["id"], task["status"]) for task in last["items"]] == [(old_id, "unconfirmed")]
+    assert page(before="invalid")[0] == 400
+    groups = client.request("/api/state")[1]["task_groups"]
+    summary = groups[project]
+    assert summary["count"] == 123 and summary["active"] == 1
+    assert len(summary["items"]) == 61 and summary["items"][-1]["id"] == active_id
+    assert groups[str(other)]["active"] == 1 and groups[str(other)]["items"][0]["id"] == other_id
 
 
 @pytest.mark.parametrize("service", ["openai", "gemini", "deepseek", "zhipu", "kimi"])
