@@ -1929,6 +1929,7 @@ export default {
   "Maximum depth": "Максимальная глубина",
   "Node limit": "Лимит узлов",
   "Bots & Agents": "Bots & Agents",
+  "Drag a task onto another to run it first.": "Перетащите задачу на другую, чтобы выполнить её первой.",
   "Workflow lead": "Ведущий процесса",
   "Run limits": "Ограничения запуска",
   "Cost unknown": "Стоимость неизвестна",

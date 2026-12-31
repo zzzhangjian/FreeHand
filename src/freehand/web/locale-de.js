@@ -1966,6 +1966,7 @@ export default {
   "Maximum depth": "Maximale Tiefe",
   "Node limit": "Knotenlimit",
   "Bots & Agents": "Bots & Agents",
+  "Drag a task onto another to run it first.": "Ziehe eine Aufgabe auf eine andere, damit sie zuerst läuft.",
   "Workflow lead": "Workflow-Leitung",
   "Run limits": "Laufgrenzen",
   "Cost unknown": "Kosten unbekannt",

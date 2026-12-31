@@ -1668,6 +1668,7 @@
     "Maximum depth": "最大深度",
     "Node limit": "节点上限",
     "Bots & Agents": "Bots 与智能体",
+    "Drag a task onto another to run it first.": "将任务拖到另一任务上，使前者先执行。",
     "Workflow lead": "工作流主执行者",
     "Run limits": "运行限制",
     "Cost unknown": "费用未知",

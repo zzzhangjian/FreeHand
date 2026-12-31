@@ -74,12 +74,6 @@
   border-radius: var(--radius-s); container-type: inline-size;
 }
 .workflow-outline, .workflow-inspector { display: grid; gap: 6px; min-width: 0; align-content: start; }
-.workflow-outline .btn {
-  display: block; height: auto; text-align: start; white-space: normal; overflow-wrap: anywhere;
-  padding: 7px 10px; border-inline-start: 3px solid var(--hair);
-}
-.workflow-outline .btn[aria-pressed=true] { border-inline-start-color: currentColor; background: var(--press); }
-.workflow-outline small { color: var(--muted); }
 .workflow-dependencies { min-width: 0; border: 1px solid var(--hair); border-radius: var(--radius-s); }
 .workflow-dependencies .workflow-delegate { padding: 3px; overflow-wrap: anywhere; }
 .workflow-dependencies label:has(input:disabled) { opacity: .65; }
@@ -104,3 +98,37 @@
   .agent-settings .agent-default label:last-child { grid-column: 1 / -1; }
 }
 .bots-header { display: flex; align-items: center; gap: 4px; }
+
+.flow-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); align-items: start; }
+.flow-cards > details { min-width: 0; background: var(--raised); border-radius: var(--radius-l); }
+.flow-cards > details:hover { border-color: var(--edge); }
+.flow-cards > details[open] { grid-column: 1 / -1; }
+.flow-card { display: grid; gap: 10px; list-style: none; }
+.flow-card::-webkit-details-marker { display: none; }
+.flow-card strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-card small { display: flex; justify-content: space-between; font-weight: 400; }
+.flow-card small::after { content: "⌄"; }
+[open] > .flow-card small::after { transform: rotate(180deg); }
+.flow-preview, .flow-board {
+  background: radial-gradient(var(--hair) .8px, transparent 1px) 0 0 / 12px 12px var(--side);
+  border: 1px solid var(--hair); border-radius: var(--radius-m);
+}
+.flow-preview { display: grid; place-items: center; height: 124px; padding: 4px; }
+.flow-board { overflow: auto; max-height: 320px; padding: 8px; }
+.flow-stage { position: relative; width: 100%; margin: auto; container-type: inline-size; }
+.flow-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.flow-stage path { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.flow-node { position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center;
+  background: var(--raised); border: 1px solid var(--edge); color: var(--ink); border-radius: var(--radius-s);
+  padding-inline: 4px; font-size: var(--text-s); }
+.flow-preview .flow-node, .flow-node strong { display: block; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-weight: 500; }
+.flow-preview .flow-node { align-content: center; text-align: center;
+  font-size: min(var(--text-xs), 15cqw / var(--columns)); }
+.flow-lead { color: var(--accent); border-color: currentColor;
+  background: color-mix(in srgb, var(--accent) 10%, var(--raised)); }
+.flow-board .flow-node { cursor: grab; grid-template-columns: minmax(0, 1fr); }
+.workflow-template-library .flow-board .flow-node[aria-pressed=true] {
+  background: var(--raised); outline: 2px solid var(--accent); outline-offset: 1px;
+}
+.flow-board .flow-target { outline: 2px dashed var(--accent); }

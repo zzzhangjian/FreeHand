@@ -1915,6 +1915,7 @@ export default {
   "Maximum depth": "Độ sâu tối đa",
   "Node limit": "Giới hạn nút",
   "Bots & Agents": "Bots & Agents",
+  "Drag a task onto another to run it first.": "Kéo tác vụ lên tác vụ khác để chạy trước.",
   "Workflow lead": "Điều phối luồng",
   "Run limits": "Giới hạn chạy",
   "Cost unknown": "Chưa rõ chi phí",

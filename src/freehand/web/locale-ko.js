@@ -1747,6 +1747,7 @@ export default {
   "Maximum depth": "최대 깊이",
   "Node limit": "노드 제한",
   "Bots & Agents": "Bots & Agents",
+  "Drag a task onto another to run it first.": "먼저 실행할 작업을 다음 작업 위로 드래그하세요.",
   "Workflow lead": "워크플로 리더",
   "Run limits": "실행 제한",
   "Cost unknown": "비용 알 수 없음",

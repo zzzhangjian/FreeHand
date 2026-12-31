@@ -187,7 +187,61 @@
 
   const savedPath = "/api/workflow-templates/saved";
 
-  function treeEditor(template, form, controls) {
+  // Rank by prerequisites, independently of delegation depth. A parent may finish after several stages.
+  function flowGraph(nodes, deps, label, edit = null) {
+    const byId = new Map(nodes.map(n => [n.id, n]));
+    const ranks = new Map(), columns = [];
+    function rank(n) {
+      if (!ranks.has(n.id)) ranks.set(n.id, Math.max(0, ...deps(n).map(id => rank(byId.get(id)) + 1)));
+      return ranks.get(n.id);
+    }
+    for (const node of nodes) (columns[rank(node)] ??= []).push(node);
+    const rows = Math.max(...columns.map(col => col.length));
+    const step = edit ? 156 : 90, gap = edit ? 40 : 24;
+    const width = columns.length * step, height = rows * 54;
+    const graph = el("div", edit ? "flow-board" : "flow-preview");
+    const stage = el("div", "flow-stage");
+    if (edit) Object.assign(stage.style, { width: width + "px", height: height + "px" });
+    else {
+      stage.style.aspectRatio = width + "/" + height;
+      stage.style.maxWidth = (112 * width / height) + "px";
+      stage.style.setProperty("--columns", columns.length);
+    }
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+    svg.setAttribute("aria-hidden", "true");
+    stage.append(svg);
+    const positions = new Map();
+    columns.forEach((column, index) => column.forEach((n, row) => {
+      const x = (index + .5) * step, y = (row + .5) * height / column.length;
+      positions.set(n.id, { x, y });
+      const box = edit ? edit(n) : el("span", "raw", label(n));
+      box.classList.add("flow-node");
+      box.classList.toggle("flow-lead", n.id === "lead");
+      box.title = label(n);
+      Object.assign(box.style, { left: x / width * 100 + "%", top: y / height * 100 + "%",
+        width: (step - gap) / width * 100 + "%", height: 34 / height * 100 + "%" });
+      stage.append(box);
+    }));
+    for (const node of nodes) {
+      const end = positions.get(node.id);
+      for (const key of deps(node)) {
+        const start = positions.get(key);
+        const x = start.x + (step - gap) / 2, to = end.x - (step - gap) / 2, mid = (x + to) / 2;
+        const path = document.createElementNS(svg.namespaceURI, "path");
+        // Route shortcuts above intermediate stages so lines never pass through a task.
+        const route = end.x - start.x > step
+          ? `H${x + gap / 3} V5 H${to - gap / 3} V${end.y} H${to}`
+          : `C${mid} ${start.y} ${mid} ${end.y} ${to} ${end.y}`;
+        path.setAttribute("d", `M${x} ${start.y} ${route} m-5 -4 l5 4 -5 4`);
+        svg.append(path);
+      }
+    }
+    graph.append(stage);
+    return graph;
+  }
+
+  function treeEditor(template, form, controls, disclosure) {
     const tree = structuredClone(template.tree || { added: [], dependencies: {} });
     const core = template.nodes.filter(n => !n.custom);
     const box = el("section", "workflow-tree-editor"), title = el("strong", "raw");
@@ -204,24 +258,56 @@
       return n.id === id || deps(n).some(key => needs(find(key), id));
     }
     let selected = "lead";
+    function centerNode() {
+      const board = outline.querySelector(".flow-board");
+      const current = board.querySelector('[aria-pressed=true]');
+      board.scrollLeft = current.offsetLeft - board.clientWidth / 2;
+      board.scrollTop = current.offsetTop - board.clientHeight / 2;
+    }
     function draw() {
       const nodes = all(), node = find(selected);
       const maxDepth = controls.depth?.valueAsNumber ?? 3;
       const full = nodes.length >= (controls.nodes?.valueAsNumber ?? 8);
       title.textContent = tr("$1 levels · $2 nodes", Math.max(...nodes.map(depth)), nodes.length);
-      outline.replaceChildren();
-      function branch(n) {
-        const row = button("", () => { selected = n.id; draw(); });
+      let source = null;
+      const board = flowGraph(nodes, deps, label, n => {
+        const row = button("", () => { selected = n.id; draw(); }, "raw");
         row.dataset.key = n.id;
         row.dataset.depth = depth(n);
-        row.style.marginInlineStart = (depth(n) - 1) * 16 + "px";
         row.setAttribute("aria-pressed", String(n.id === selected));
         row.append(el("strong", "raw", label(n)));
-        if (deps(n).length) row.append(el("small", "raw", " ← " + deps(n).map(k => label(find(k))).join(", ")));
-        outline.append(row);
-        nodes.filter(child => child.parent === n.id).forEach(branch);
-      }
-      branch(find("lead"));
+        row.draggable = true;
+        row.ondragstart = event => {
+          source = n;
+          event.dataTransfer.setData("application/x-workflow-node", n.id);
+          event.dataTransfer.effectAllowed = "link";
+          for (const target of nodes) {
+            if (needs(n, target.id) || deps(target).includes(n.id)) continue;
+            outline.querySelector('[data-key="' + target.id + '"]').classList.add("flow-target");
+          }
+        };
+        row.ondragend = () => {
+          source = null;
+          outline.querySelectorAll(".flow-target").forEach(item => item.classList.remove("flow-target"));
+        };
+        row.ondragover = event => {
+          if (!source || !row.classList.contains("flow-target")) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "link";
+        };
+        row.ondrop = event => {
+          if (!source || needs(source, n.id) || deps(n).includes(source.id)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          (edges[n.id] ??= []).push(source.id);
+          selected = n.id;
+          draw();
+        };
+        return row;
+      });
+      outline.replaceChildren(board);
+      const current = board.querySelector('[aria-pressed=true]');
+      centerNode();
       inspector.replaceChildren();
       const actions = el("div", "workflow-actions");
       function add(parent, copy) {
@@ -248,7 +334,8 @@
         role.setAttribute("aria-label", tr("Task goal"));
         role.oninput = () => {
           node.role = role.value;
-          outline.querySelector('[aria-pressed=true] strong').textContent = node.role;
+          current.title = node.role;
+          current.querySelector("strong").textContent = node.role;
         };
         const height = n => 1 + Math.max(0, ...nodes.filter(c => c.parent === n.id).map(height));
         for (const candidate of nodes) {
@@ -291,8 +378,11 @@
       }
       inspector.append(actions, list);
     }
-    box.append(title, outline, inspector);
+    box.append(title, el("small", "muted", tr("Drag a task onto another to run it first.")), outline, inspector);
+
     form.append(box);
+    // Hidden details have no layout until expanded.
+    disclosure.ontoggle = () => { if (disclosure.open) centerNode(); };
     if (controls.depth) controls.depth.onchange = controls.nodes.onchange = draw;
     draw();
     return () => {
@@ -327,7 +417,7 @@
         form.append(field);
       }
     }
-    const edits = task ? () => ({}) : treeEditor(template, form, controls);
+    const edits = task ? () => ({}) : treeEditor(template, form, controls, box);
     const save = el("button", "btn ink", tr("Save"));
     save.type = "submit";
     form.append(error, save);
@@ -362,7 +452,7 @@
     const query = project ? "?" + new URLSearchParams({ cwd: project }) : "";
     try { if (supportsM4()) templates.push(...(await api(savedPath + query)).templates); }
     catch (failure) { root.append(el("p", "workflow-error", failure.message)); }
-    const tabs = el("div", "wb-tabs"), list = el("div", "workflow-panel");
+    const tabs = el("div", "wb-tabs"), list = el("div", "workflow-panel flow-cards");
     const search = el("input");
     search.type = "search";
     search.placeholder = "Search";
@@ -409,8 +499,13 @@
         const bindings = preset?.executor ? Object.fromEntries(template.nodes.map(node =>
           [node.id, preset.bindings?.[node.id] || preset])) : null;
         const suffix = template.preset ? " · " + scope + " · v" + template.revision : "";
-        item.append(el("summary", "raw", localized(template, "name") + suffix), el("p", "muted raw",
-          localized(template, "example")), templateNodes(template, bindings), controls);
+        const summary = el("summary", "flow-card");
+        const name = el("strong", "raw", localized(template, "name") + suffix);
+        const preview = flowGraph(template.nodes, n => n.dependencies, n => localized(n, "role"));
+        const info = tr("$1 levels · $2 nodes", template.max_depth, template.nodes.length);
+        summary.append(name, preview, el("small", "muted", (position < 0 ? "" : "★ · ") + info));
+        item.append(summary, el("p", "muted raw", localized(template, "example")),
+          templateNodes(template, bindings), controls);
         if (supportsM4()) item.append(presetEditor(template, project, result => {
           templates = [result, ...templates.filter(t => t.id !== result.id)];
           onlyFavorites = false;

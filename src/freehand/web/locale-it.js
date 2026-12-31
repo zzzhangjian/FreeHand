@@ -1970,6 +1970,7 @@ export default {
   "Maximum depth": "Profondità massima",
   "Node limit": "Limite nodi",
   "Bots & Agents": "Bots & Agents",
+  "Drag a task onto another to run it first.": "Trascina un’attività su un’altra per eseguirla prima.",
   "Workflow lead": "Coordinatore del flusso",
   "Run limits": "Limiti di esecuzione",
   "Cost unknown": "Costo sconosciuto",

@@ -1339,6 +1339,9 @@ def test_desktop_task_tree_edit_copy_move_and_reopen(client, chrome_page, reques
     start(page, client, wb.create(client))
     page.eval("freehandLanguage('en'); void openSettings('workflows')")
     page.wait_for("Boolean(document.querySelector('[data-template=task-division] .workflow-tree-editor'))")
+    assert page.eval("""document.querySelectorAll('.flow-card .flow-preview').length === 8 &&
+        [...document.querySelectorAll('.flow-preview')].every(graph =>
+            graph.querySelector('path') && graph.querySelector('.flow-node').getBoundingClientRect().width > 0)""")
     page.eval("""const t = document.querySelector('[data-template=task-division]');
         t.open = true;
         const editor = t.querySelector('.workflow-preset');
@@ -1352,7 +1355,18 @@ def test_desktop_task_tree_edit_copy_move_and_reopen(client, chrome_page, reques
         const role = inside('input[type=text]');
         role.value = 'Audit amounts';
         role.dispatchEvent(new Event('input'));
-        inside('input[value=second]').click();""")
+        const dragNode = (from, to) => {
+            const dataTransfer = new DataTransfer();
+            const src = inside('[data-key=' + from + ']'), dest = inside('[data-key=' + to + ']');
+            for (const type of ['dragstart', 'dragover', 'drop', 'dragend']) {
+                const target = ['dragstart', 'dragend'].includes(type) ? src : dest;
+                target.dispatchEvent(new DragEvent(type, {dataTransfer, cancelable: true}));
+            }
+        };
+        dragNode('second', 'extra1');
+        dragNode('extra1', 'second');""")
+    assert page.eval("inside('.flow-board').querySelectorAll('path').length") == 4
+    assert page.eval("inside('input[value=second]').checked")
     assert page.eval("inside('input[value=first]').disabled")
     assert page.eval("inside('[data-key=extra1]').dataset.depth") == "3"
     page.eval("action('Copy')")
