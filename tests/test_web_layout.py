@@ -1915,7 +1915,13 @@ print(json.dumps({'type': 'agent_end', 'messages': [
     assert not page.eval("dialog.open")
     page.eval("""const reply = document.querySelector('.task-reply textarea');
         reply.value = 'second question'; reply.dispatchEvent(new Event('input')); reply.form.requestSubmit()""")
-    page.wait_for("document.querySelector('.workflow-output')?.textContent === 'second answer'")
+    page.wait_for("document.querySelector('.task-card:last-child .workflow-output')?.textContent === 'second answer'")
+    assert page.eval("document.querySelectorAll('.task-card').length === 2 && $('composer').checkVisibility()")
+    assert page.eval("!document.querySelector('.task-card').open")
+    page.eval("document.querySelector('.task-card:last-child .card-details').click()")
+    page.wait_for("document.querySelector('.workflow-view .workflow-output')?.textContent === 'second answer'")
+    page.eval("freehandTasks.close(); document.querySelector('.task-card:last-child .card-hide').click()")
+    assert page.eval("document.querySelectorAll('.task-card').length === 1 && $('composer').checkVisibility()")
     assert not page.exceptions
 
 
@@ -1932,7 +1938,11 @@ def test_composer_model_and_workflow(client, chrome_page):
         page.eval("setInput('Only text'); grow(); $('composer').requestSubmit()")
         page.wait_for("document.querySelector('.workflow-output')?.textContent === 'Text reply'")
         assert fake.requests[0]["tools"] == []
-        page.eval("""freehandTasks.close(); modePicker.value = 'workflow';
+        page.eval("const originalSession = view.session; clearSession()")
+        page.wait_for("!view.session && !document.querySelector('.task-card')")
+        page.eval("void openSession(originalSession)")
+        page.wait_for("document.querySelector('.task-card .workflow-output')?.textContent === 'Text reply'")
+        page.eval("""modePicker.value = 'workflow';
             modePicker.dispatchEvent(new Event('change'))""")
         page.wait_for("!targetPicker.disabled && Boolean(targetPicker.querySelector('option[value=task-division]'))")
         page.eval("""targetPicker.value = 'task-division'; targetPicker.dispatchEvent(new Event('change'));
@@ -1940,7 +1950,43 @@ def test_composer_model_and_workflow(client, chrome_page):
         page.wait_for("dialog.open && dialog.querySelector('textarea')?.value === 'Plan my project'")
         page.eval("[...dialog.querySelectorAll('button')].find(b => b.textContent === 'Run workflow').click()")
         page.wait_for("Boolean(document.querySelector('.workflow-approval button'))")
+        assert page.eval("document.querySelectorAll('.task-card').length === 2 && $('composer').checkVisibility()")
+        assert page.eval("document.querySelector('.task-card:last-child .workflow-progress').max > 1")
+        page.eval("document.querySelector('.task-card:last-child .card-details').click()")
+        page.wait_for("Boolean(document.querySelector('.workflow-view .workflow-approval button'))")
+        page.eval("document.querySelector('.workflow-view .workflow-approval button:last-child').click()")
+        page.wait_for("document.querySelector('.workflow-view [role=status]')?.textContent.includes('Rejected')")
+        page.eval("freehandTasks.close()")
+        page.wait_for("document.querySelector('.task-card:last-child')?.dataset.status === 'rejected'")
+        assert not page.eval("Boolean(document.querySelector('.task-card:last-child .workflow-approval button'))")
+        page.set_viewport(480, 720)
+        assert page.eval("""(() => {
+            const feed = document.querySelector('.task-feed');
+            return feed.scrollWidth <= feed.clientWidth && feed.clientHeight > 0 && $('composer').checkVisibility();
+        })()""")
         assert len(fake.requests) == 1
         assert not page.exceptions
     finally:
         fake.close()
+
+
+def test_composer_inline_stop(client, chrome_page, monkeypatch, tmp_path):
+    from freehand import workflows
+    from test_workflows import fake_cli
+
+    fake_cli(monkeypatch, tmp_path, """
+import json, sys, time
+sys.stdin.read()
+print(json.dumps({'type': 'tool_execution_start', 'toolName': 'read'}), flush=True)
+time.sleep(30)
+""")
+    monkeypatch.setattr(workflows, "agent_binary", lambda name: "pi" if name == "pi" else None)
+    page = chrome_page
+    start_picker(page, client, "agent")
+    page.eval("""targetPicker.value = 'pi'; targetPicker.dispatchEvent(new Event('change'));
+        setInput('Stop early'); grow(); $('composer').requestSubmit()""")
+    page.wait_for("document.querySelector('.task-card .workflow-tool')?.textContent.includes('read')")
+    page.eval("document.querySelector('.task-card .workflow-actions button').click()")
+    page.wait_for("document.querySelector('.task-card')?.dataset.status === 'stopped'")
+    assert page.eval("$('composer').checkVisibility() && !document.querySelector('.task-card .task-reply')")
+    assert not page.exceptions

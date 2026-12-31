@@ -1667,6 +1667,7 @@
     "Text only": "仅文本",
     "Review plan": "预览计划",
     "Remove attachments or switch to Freehand.": "此模式仅支持文本，请移除附件或切换到 Freehand。",
+    "Hide card": "隐藏卡片",
     "Ask a follow-up": "继续追问",
     "Previous messages sent with this question": "随本次追问发送的历史消息",
     "Only the most recent text will be sent.": "仅发送最近的部分内容。",

@@ -1759,11 +1759,46 @@
     return { root, render };
   }
 
-  async function show(id) {
-    const selected = ++showSequence;
-    currentTask = id;
-    if (view.drawer) closeDrawer();
-    const heading = el("h1", "raw", "Task details"), context = el("span", "muted raw");
+  // Keep only IDs between conversations. Detached cards stop polling and replay events on return.
+  const feed = el("section", "task-feed");
+  $("dock").before(feed);
+  const threads = new Map();
+  let thread = null;
+  function mountCard(id, expanded) {
+    const card = el("details", "task-card");
+    card.dataset.id = id;
+    card.open = expanded;
+    card.ontoggle = () => {
+      if (card.isConnected) thread.set(id, card.open);
+    };
+    feed.append(card);
+    void show(id, card);
+    return card;
+  }
+
+  function appendCard(id) {
+    if (!thread || thread.has(id)) return;
+    thread.set(id, true);
+    mountCard(id, true);
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  function switchThread(key) {
+    feed.replaceChildren();
+    thread = null;
+    if (key === null) return;
+    if (!threads.has(key)) threads.set(key, new Map());
+    thread = threads.get(key);
+    for (const [id, expanded] of thread) mountCard(id, expanded);
+  }
+
+  async function show(id, card = null) {
+    const selected = card ? null : ++showSequence;
+    if (!card) {
+      currentTask = id;
+      if (view.drawer) closeDrawer();
+    }
+    const heading = el(card ? "strong" : "h1", "raw", tr("Task details")), context = el("span", "muted raw");
     heading.tabIndex = -1;
     const panel = el("div", "workflow-panel"), status = el("p", "muted");
     status.setAttribute("role", "status");
@@ -1799,19 +1834,44 @@
     });
     stop.hidden = true;
     const actions = el("div", "workflow-actions");
-    actions.append(stop, button("Back to conversation", () => {
-      close();
-      input.focus();
-    }));
+    actions.append(stop);
+    if (card) {
+      actions.append(button(tr("Details"), () => void show(id), "btn card-details"),
+        button(tr("Hide card"), () => {
+          thread.delete(id);
+          card.remove();
+          input.focus();
+        }, "btn card-hide"));
+    } else {
+      actions.append(button("Back to conversation", () => {
+        close();
+        input.focus();
+      }));
+    }
     const delegated = el("p", "workflow-delegation-count muted raw");
     panel.append(context, heading, actions, status, goal, materials, approval, nodes, toolStatus,
       delegated, out, usage);
-    taskView.replaceChildren(panel);
-    taskView.scrollTop = 0;
-    taskView.hidden = false;
-    main.classList.add("workflow-open");
-    heading.focus({ preventScroll: true });
-    drawSessions();
+    const live = () => panel.isConnected && (card !== null || selected === showSequence);
+    function visible() {
+      if (document.hidden) return false;
+      if (!card) return true;
+      const bounds = card.getBoundingClientRect(), area = feed.getBoundingClientRect();
+      return card.open && !currentTask && bounds.bottom > area.top && bounds.top < area.bottom;
+    }
+    const reopen = () => { if (live()) void show(id, card); };
+    if (card) {
+      const summary = el("summary");
+      summary.append(heading, status);
+      card.replaceChildren(summary, panel);
+      context.hidden = true;
+    } else {
+      taskView.replaceChildren(panel);
+      taskView.scrollTop = 0;
+      taskView.hidden = false;
+      main.classList.add("workflow-open");
+      heading.focus({ preventScroll: true });
+      drawSessions();
+    }
     let after = 0, text = "", failed = false;
     function approvalCard(task, evt) {
       approval.hidden = false;
@@ -1867,8 +1927,9 @@
         try {
           await api(`/api/tasks/${id}/approval`, { decision, scope: evt.scope });
           pollOverview(true);
-          if (selected !== showSequence) return;
-          void show(id);
+          if (!live()) return;
+          if (card) delete card.dataset.status;
+          reopen();
           if (decision === "edit") {
             const { goal, materials, executor, connection, model, bindings } = task;
             const overrides = Object.fromEntries(Object.entries(bindings || {})
@@ -2008,7 +2069,7 @@
     history.setAttribute("aria-label", tr("History"));
     history.onchange = () => void show(history.value);
     const recovery = el("div", "workflow-actions workflow-recovery");
-    status.after(history, recovery);
+    (card ? actions : status).after(history, recovery);
     let previousRuns = "";
     function runControls(task) {
       const runs = task.history || [];
@@ -2033,7 +2094,7 @@
           try {
             const next = await api('/api/tasks/' + id + '/' + action, check ? { checked: true } : {});
             pollOverview(true);
-            if (selected === showSequence) void show(next.id);
+            if (live()) card ? appendCard(next.id) : void show(next.id);
           } catch (error) { toast(error.message); control.disabled = false; }
         });
         control.dataset.action = action;
@@ -2043,7 +2104,7 @@
         const info = task.recovery;
         const waiting = [...new Set([...Object.keys(info?.outstanding || {}), ...(info?.active || [])])];
         recovery.append(el("p", "raw", [tr("Verify previous actions before continuing."),
-          ...waiting.map(name)].join(" · ")), button(tr("Refresh"), () => void show(id)));
+          ...waiting.map(name)].join(" · ")), button(tr("Refresh"), reopen));
         if (info?.can_reconcile) submit("reconcile", tr("Finish reconciliation"));
       }
       const latest = runs.filter(r => !["stopped", "rejected"].includes(r.status)).at(-1);
@@ -2061,6 +2122,7 @@
       const executor = tr(executors[task.executor] || task.executor);
       status.textContent = [tr(labels[task.status]), executor, model].filter(Boolean).join(" · ");
       heading.textContent = task.title;
+      if (card) card.dataset.status = task.status;
       context.textContent = task.project || tr("No project");
       goal.textContent = task.goal;
       materials.hidden = !task.materials;
@@ -2210,7 +2272,9 @@
       }
       delegated.hidden = !task.delegates?.length;
       if (!delegated.hidden) delegated.textContent = tr("Delegated subtasks") + " · " + task.children.length;
+      const follow = card?.open && feed.scrollHeight - feed.scrollTop - feed.clientHeight < 32;
       out.textContent = task.result.output ?? text;
+      if (follow && card === feed.lastElementChild) feed.scrollTop = feed.scrollHeight;
       if (task.result.error) usage.textContent = task.result.error;
       else if (task.result.usage) {
         const { input_tokens, output_tokens } = task.result.usage;
@@ -2233,15 +2297,16 @@
       }
       if (!task.workflow && task.status === "completed" && task.result.output
           && (task.executor === "model" || external.includes(task.executor)) && !panel.querySelector(".task-reply")) {
-        panel.append(replyForm(task));
+        panel.append(replyForm(task, card));
       }
       runControls(task);
       stop.hidden = !active(task.status);
       stop.disabled = task.status === "stopping";
-      if (task.source && !panel.querySelector(".workflow-source")) panel.append(button("Open source conversation",
-        () => guard(openSession)(task.source), "btn workflow-source"));
+      if (!card && task.source && !panel.querySelector(".workflow-source")) {
+        panel.append(button("Open source conversation", () => guard(openSession)(task.source), "btn workflow-source"));
+      }
     }
-    while (selected === showSequence && panel.isConnected) {
+    while (live()) {
       let task;
       try { task = await api(`/api/tasks/${id}?after=${after}`); }
       catch (error) {
@@ -2249,7 +2314,7 @@
         if (error.httpStatus === 404) break;
         failed = true;
       }
-      if (selected !== showSequence || !panel.isConnected) break;
+      if (!live()) break;
       if (task) {
         failed = false;
         render(task);
@@ -2258,7 +2323,7 @@
           continue;
         }
         if (!active(task.status)) {
-          if (task.status !== "pending" && task.review_since && !document.hidden) {
+          if (task.status !== "pending" && task.review_since && visible()) {
             await api(`/api/tasks/${id}/review`, {}).catch((error) => toast(error.message));
           }
           pollOverview(true);
@@ -2353,7 +2418,7 @@
     };
   }
 
-  function replyForm(task) {
+  function replyForm(task, card) {
     const form = el("form", "workflow-form task-reply");
     const question = el("textarea");
     question.rows = 2;
@@ -2393,7 +2458,12 @@
         const next = await submit({ ...taskLocation(task.project, task.source), goal: question.value.trim(),
           executor: task.executor, model: task.model, connection: task.connection, materials: history.textContent });
         keep(key, null);
-        if (form.isConnected) void show(next.id);
+        if (form.isConnected) {
+          if (card) {
+            card.open = false;
+            appendCard(next.id);
+          } else void show(next.id);
+        }
       } catch (failure) {
         error.textContent = failure.message;
         send.disabled = question.disabled = false;
@@ -2526,9 +2596,11 @@
       if (row.hidden) {
         ++generation;
         current = null;
+        switchThread(null);
         display();
       } else if (current !== scope()) {
         current = scope();
+        switchThread(current);
         mode.value = choices.get(current)?.mode || "agent";
         void refresh(true);
       }
@@ -2565,7 +2637,7 @@
         }
         if (!task || scope() !== location || currentTask) return;
         if (original === input.value) { setInput(""); grow(); }
-        void show(task.id);
+        appendCard(task.id);
       } catch (failure) { notice(failure.message); }
       finally { view.sending = false; }
     }
@@ -2575,6 +2647,16 @@
   const composer = taskComposer();
   const controls = () => {
     composer.sync();
+    // Pending runs do not poll. Approval may happen in the detail view or another window.
+    for (const card of feed.querySelectorAll('.task-card[data-status="pending"]')) {
+      const id = card.dataset.id;
+      const groups = Object.values(view.overview?.task_groups || {});
+      const task = groups.flatMap(group => group.items).find(item => item.id === id);
+      if (task && task.status !== "pending") {
+        delete card.dataset.status;
+        void show(id, card);
+      }
+    }
     bots.hidden = !enabled();
     if (desktop) {
       $("new-conversation").hidden = !enabled();
