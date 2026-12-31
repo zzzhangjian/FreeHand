@@ -456,3 +456,78 @@ def test_designer_parallel_pair_waits_for_both_before_join(client):
         assert done[-2:] == ["extra3", "lead"]
     finally:
         fake.close()
+
+
+def test_final_delivery_review_and_revision(client):
+    from freehand.workflow_edits import SUPPORTED
+
+    if not SUPPORTED:
+        pytest.skip("requires directory descriptors")
+    project = repo(client)
+    steps = [PLAN, "spec", BUILD, PATCH, FAIL, "build", PASS, ACCEPT,
+             BUILD, PATCH.replace("candidate", "fixed"), PASS, "rechecked", PASS, ACCEPT]
+    fake = FakeResponses([[say(s)] for s in steps])
+    try:
+        task = finish(client, start(client, fake, "feature-delivery", approval="full"))
+        assert task["status"] == "completed", task["result"]
+        artifact = task["result"]["artifact"]
+        assert artifact["version"] == 2
+        assert task["result"]["delivery"]["reports"] == {"test": "checks passed", "review": "checks passed"}
+        route = "/api/tasks/" + task["id"]
+        session.set_trust(project, True)
+
+        def preview():
+            status, data = client.request(route + "/edits", {"action": "preview"})
+            assert status == 200, data
+            return data["files"][0]
+
+        def apply(token):
+            return client.request(route + "/edits", {"action": "apply", "token": token})[0]
+
+        assert "Local changes" in preview()["error"]
+        sample = project / "sample.txt"
+        sample.write_text("old\n")
+        change = preview()
+        assert change["old"] == "old\n" and change["new"] == "fixed\n"
+        candidate = Path(artifact["workspace"]) / "sample.txt"
+        candidate.write_text("unreviewed\n")
+        assert apply(change["token"]) == 409 and sample.read_text() == "old\n"
+        candidate.write_text("fixed\n")
+        assert apply(preview()["token"]) == 200
+        assert sample.read_text() == "fixed\n" and not git(project, "diff", "--cached")
+        assert preview()["decision"] == "apply"
+        revision = start(client, fake, "feature-delivery", rework_of=task["id"], materials="Add test cases")
+        assert revision["status"] == "pending"
+        assert client.request(route)[1]["superseded_by"] == revision["id"]
+        assert client.request(route + "/edits", {"action": "preview"})[0] == 409
+    finally:
+        fake.close()
+
+
+def test_delivery_new_file_and_changed_commit(client):
+    from freehand.workflow_edits import SUPPORTED
+
+    if not SUPPORTED:
+        pytest.skip("requires directory descriptors")
+    project = repo(client)
+    extra = ("diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n"
+             "+++ b/new.txt\n@@ -0,0 +1 @@\n+hello\n")
+    steps = [PLAN, "spec", BUILD, PATCH + extra, PASS, "checked", PASS, ACCEPT]
+    fake = FakeResponses([[say(s)] for s in steps])
+    try:
+        task = finish(client, start(client, fake, "feature-delivery", approval="full"))
+        assert task["result"]["delivery"]["count"] == 2
+        session.set_trust(project, True)
+        path = "/api/tasks/" + task["id"]
+        endpoint = path + "/edits"
+        items = client.request(endpoint, {"action": "preview"})[1]["files"]
+        new, conflict = items
+        assert new["path"] == "new.txt" and conflict["path"] == "sample.txt" and conflict["error"]
+        assert client.request(endpoint, {"action": "apply", "token": new["token"]})[0] == 200
+        assert client.request(path)[1]["decisions"] == {"new.txt": "apply"}
+        assert (project / "new.txt").read_text() == "hello\n"
+        assert (project / "sample.txt").read_text() == "local edits\n"
+        git(project, "commit", "-am", "change base")
+        assert client.request(endpoint, {"action": "preview"})[0] == 409
+    finally:
+        fake.close()

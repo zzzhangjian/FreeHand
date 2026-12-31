@@ -286,3 +286,11 @@ main:has(.task-feed:not(:empty)) #dock { margin-bottom: 0; }
 .edit-review > button { justify-self: start; }
 .edit-add { color: var(--green); }
 .edit-remove { color: var(--red); }
+.delivery-review {
+  padding: 14px; border: 1px solid var(--hair); border-radius: var(--radius-m);
+  grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere;
+}
+.delivery-review summary { cursor: pointer; }
+.delivery-review .workflow-form textarea { min-height: 60px; }
+.delivery-review .delivery-progress { color: var(--accent); }
+.delivery-review .edit-review { padding-top: 12px; border-top: 1px solid var(--hair); }

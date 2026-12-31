@@ -22,6 +22,12 @@ def trusted(root):
         raise TaskError("Choose a trusted project to review changes.", 409)
 
 
+def validate_path(path):
+    if not isinstance(path, str) or not all(re.fullmatch(r"[\w@+-][\w. @+-]*", part)
+                                            and not part.endswith((" ", ".")) for part in path.split("/")):
+        raise TaskError("Use project-relative paths without hidden files or traversal.")
+
+
 def parse(output):
     text = output.strip()
     if text.startswith("```json\n") and text.endswith("\n```"):
@@ -37,9 +43,7 @@ def parse(output):
         if not isinstance(edit, dict) or set(edit) != {"path", "old", "new"}:
             raise TaskError("Each edit needs path, old and new.")
         path, old, new = edit["path"], edit["old"], edit["new"]
-        if not isinstance(path, str) or not all(re.fullmatch(r"[\w@+-][\w. @+-]*", part)
-                                                and not part.endswith((" ", ".")) for part in path.split("/")):
-            raise TaskError("Use project-relative paths without hidden files or traversal.")
+        validate_path(path)
         if path.casefold() in seen:
             raise TaskError("Use one edit per file.")
         seen.add(path.casefold())
@@ -105,15 +109,17 @@ def write(fd, name, content, before):
             os.unlink(temp, dir_fd=fd)
 
 
-def review(root, edit, expected=None):
+def review(root, edit, expected=None, *, whole=False, create=False):
     path, old, new = edit["path"], edit["old"], edit["new"]
     try:
         with directory(root, path) as (fd, name):
             before = snapshot(fd, name)
             source, info = before
-            if (source is None) != (old == ""):
+            if whole and ((source is None) != create or (source or "") != old):
+                raise TaskError("File changed. Preview again.", 409)
+            if not whole and (source is None) != (old == ""):
                 raise TaskError("An empty old value is only for new files.", 409)
-            if source is not None and (source.count(old) != 1 or source.find(old) != source.rfind(old)):
+            if not whole and source is not None and (source.count(old) != 1 or source.find(old) != source.rfind(old)):
                 raise TaskError("The original text must match exactly once.", 409)
             start = source.index(old) if source else 0
             content = source.replace(old, new, 1) if source else new
@@ -124,7 +130,48 @@ def review(root, edit, expected=None):
                 if expected != version:
                     raise TaskError("File changed. Preview again.", 409)
                 write(fd, name, content, before)
+            if whole:
+                start, old, new = changed_lines(old, new)
             return {"path": path, "old": old, "new": new, "version": version,
-                    "line": (source or "").count("\n", 0, start) + 1}
+                    "line": start + 1 if whole else (source or "").count("\n", 0, start) + 1}
     except (OSError, UnicodeError):
         raise TaskError("Check file permissions, UTF-8 encoding and parent directories.", 409) from None
+
+
+def changed_lines(old, new):
+    before, after = old.splitlines(True), new.splitlines(True)
+    start = 0
+    while start < min(len(before), len(after)) and before[start] == after[start]:
+        start += 1
+    while min(len(before), len(after)) > start and before[-1] == after[-1]:
+        before.pop()
+        after.pop()
+    return start, "".join(before[start:]), "".join(after[start:])
+
+
+def blob_id(text, sample):
+    if text is None:
+        return None
+    data = text.encode("utf-8")
+    return hashlib.new("sha256" if len(sample) == 64 else "sha1", b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def delivery_review(root, workspace, entry, expected=None):
+    """Match both files to the Git index verified by the final review, including on approval."""
+    path = entry["path"]
+    if not entry["supported"]:
+        raise TaskError("Cannot apply file mode or encoding changes.", 409)
+    validate_path(path)
+    try:
+        with directory(workspace, path) as (fd, name):
+            new, _ = snapshot(fd, name)
+        with directory(root, path) as (fd, name):
+            old, _ = snapshot(fd, name)
+    except (OSError, UnicodeError):
+        raise TaskError("Check file permissions, UTF-8 encoding and parent directories.", 409) from None
+    if blob_id(new, entry["after"]) != entry["after"]:
+        raise TaskError("The reviewed workspace changed. Run the workflow again.", 409)
+    if blob_id(old, entry["after"]) != entry["before"]:
+        raise TaskError("Local changes detected. The project file was not overwritten.", 409)
+    edit = parse(json.dumps([{"path": path, "old": old or "", "new": new}]))[0]
+    return review(root, edit, expected, whole=True, create=old is None)

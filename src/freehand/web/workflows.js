@@ -1378,6 +1378,7 @@
           try {
             const started = await api("/api/tasks", {
               inline: !!composerKey, ...payload(), ...workflowOptions(),
+              ...(initial.rework_of ? { rework_of: initial.rework_of } : {}),
               approval: level.value, id: initial.id, cwd: project, source,
             });
             keep(key, null);
@@ -1833,7 +1834,78 @@
     for (const [id, expanded] of thread) mountCard(id, expanded);
   }
 
-  function editReview(task) {
+  function deliveryReview(task, card, patch) {
+    const section = el("section", "workflow-panel delivery-review");
+    const { artifact, delivery } = task.result;
+    const caption = el("strong", "raw", tr("Delivery review") + " · v" + artifact.version);
+    section.append(caption, el("code", "raw", "HEAD " + artifact.base.slice(0, 12) + " · "
+      + tr("$1 files", delivery.count)), el("p", "muted raw", artifact.checks.join(" · ")));
+    for (const [role, report] of Object.entries(delivery.reports)) {
+      const row = el("details");
+      const node = task.workflow.nodes.find(item => item.id === role);
+      row.append(el("summary", "", "✓ " + localized(node, "role") + " · " + tr("Agent report")),
+        el("pre", "workflow-preview-text raw", report));
+      section.append(row);
+    }
+    const decisions = new Map(Object.entries(task.decisions || {}));
+    const progress = el("p", "muted delivery-progress");
+    function tally(path, decision) {
+      if (path) decisions.set(path, decision);
+      const applied = [...decisions.values()].filter(item => item === "apply").length;
+      progress.textContent = tr("Applied $1 · Rejected $2 · Pending $3", applied,
+        decisions.size - applied, delivery.count - decisions.size);
+    }
+    tally();
+    section.append(progress);
+    function superseded(id) {
+      section.append(button(tr("Open revision"), () => void show(id), "btn open-revision"));
+    }
+    if (task.superseded_by) {
+      superseded(task.superseded_by);
+      return section;
+    }
+    const form = el("div", "workflow-form");
+    const feedback = el("textarea");
+    feedback.placeholder = tr("Describe what needs to change");
+    feedback.setAttribute("aria-label", feedback.placeholder);
+    feedback.maxLength = 4000;
+    const error = el("p", "workflow-error");
+    const revise = button(tr("Request changes"), async () => {
+      const note = feedback.value.trim();
+      if (!note) return feedback.focus();
+      const plan = task.workflow, { goal, executor, connection, model } = task;
+      const bindings = Object.fromEntries(Object.entries(task.bindings || {})
+        .filter(([key]) => key !== "lead" && !task.inherited?.includes(key)));
+      const materials = [task.materials, tr("Review feedback") + "\n" + note].filter(Boolean).join("\n\n");
+      if (goal.length + materials.length + 14 > 32000) {
+        error.textContent = tr("The patch and materials are too long.");
+        return;
+      }
+      const candidate = materials + "\n\n" + patch;
+      const initial = { goal, executor, connection, model, template: plan.id, bindings, limits: task.limits,
+        rework_of: task.id, materials: patch && goal.length + candidate.length + 14 <= 32000 ? candidate : materials };
+      revise.disabled = true;
+      try {
+        const key = draftKey(task.project, task.source) + ":revision:" + task.id;
+        const next = await templateDraft(task.project, task.source, { ...templateRef(plan), tree: plan.tree },
+          "", initial, key);
+        if (!next || !section.isConnected) return;
+        progress.remove();
+        form.remove();
+        section.querySelector(".edit-review")?.remove();
+        superseded(next.id);
+        if (card) appendCard(next.id);
+        else void show(next.id);
+      } finally { revise.disabled = false; }
+    }, "btn request-revision");
+    form.append(feedback, el("p", "muted", tr("Starting a revision disables writing this version.")), error, revise);
+    section.append(form);
+    if (view.overview?.project_edits && delivery.files.length) section.append(editReview(task, tally));
+    if (!delivery.files.length) section.append(el("p", "workflow-error", tr("Review at most 16 files per delivery.")));
+    return section;
+  }
+
+  function editReview(task, tally) {
     const section = el("section", "workflow-panel edit-review");
     const list = el("div", "workflow-panel"), error = el("p", "workflow-error");
     const request = body => api("/api/tasks/" + task.id + "/edits", body);
@@ -1848,6 +1920,7 @@
           item.append(el("strong", "raw", file.path + (file.line ? " · L" + file.line : "")));
           const state = el("p", "muted");
           const result = decision => {
+            tally?.(file.path, decision);
             state.textContent = tr(decision === "apply" ? "Applied" : "Rejected");
             item.replaceChildren(el("strong", "raw", file.path), state);
           };
@@ -1964,7 +2037,7 @@
       heading.focus({ preventScroll: true });
       drawSessions();
     }
-    let after = 0, text = "", failed = false;
+    let after = 0, text = "", failed = false, patchText = "";
     function approvalCard(task, evt) {
       approval.hidden = false;
       const plan = task.workflow;
@@ -2315,6 +2388,7 @@
               .join("\n");
           }
           if (evt.node === "implement" && result.artifact && result.output) {
+            patchText = result.output;
             const patch = result.output, version = result.artifact.version;
             const download = button(tr("Download") + " · v" + version + ".patch", () =>
               saveBlob(new Blob([patch], { type: "text/plain" }), `workflow-${id}-v${version}.patch`));
@@ -2386,6 +2460,9 @@
         actions.append(presetEditor(task.workflow, task.project, result => {
           toast(tr("Template library") + " · " + result.name);
         }, id));
+      }
+      if (task.status === "completed" && task.result.delivery && !panel.querySelector(".delivery-review")) {
+        out.before(deliveryReview(task, card, patchText));
       }
       if (task.propose_edits && task.status === "completed" && !panel.querySelector(".edit-review")) {
         out.before(editReview(task));

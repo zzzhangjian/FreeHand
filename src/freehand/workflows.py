@@ -243,6 +243,8 @@ class Tasks:
                     task TEXT PRIMARY KEY, root TEXT NOT NULL, previous TEXT, pid INTEGER)""")
                 db.execute("CREATE INDEX IF NOT EXISTS workflow_root ON workflow_runs(root)")
                 db.execute("CREATE INDEX IF NOT EXISTS workflow_previous ON workflow_runs(previous)")
+                db.execute("""CREATE TABLE IF NOT EXISTS delivery_rework (
+                    previous TEXT PRIMARY KEY, task TEXT UNIQUE)""")
                 db.execute("""CREATE TABLE IF NOT EXISTS edit_decisions (
                     task TEXT, path TEXT, decision TEXT, decided REAL, PRIMARY KEY(task, path))""")
                 db.execute("""CREATE TABLE IF NOT EXISTS task_cards (
@@ -348,6 +350,11 @@ class Tasks:
             events = db.execute("SELECT seq, kind, data FROM task_events WHERE task = ? AND seq > ? ORDER BY seq",
                                 (tid, after))
             task = self.public(row, True)
+            if task["result"].get("delivery"):
+                task["decisions"] = dict(db.execute("SELECT path, decision FROM edit_decisions WHERE task=?", (tid,)))
+                child = db.execute("SELECT task FROM delivery_rework WHERE previous=?", (tid,)).fetchone()
+                if child:
+                    task["superseded_by"] = child["task"]
             run = db.execute("SELECT * FROM workflow_runs WHERE task=?", (tid,)).fetchone()
             if run:
                 history = db.execute("""SELECT t.id,t.created,t.status,t.owner FROM workflow_runs r
@@ -444,14 +451,33 @@ class Tasks:
         with self.lock, self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
-            if not row or row["status"] != "completed" or not json.loads(row["input"]).get("propose_edits"):
+            if not row or row["status"] != "completed":
                 raise TaskError("This task cannot edit files.", 409)
             root = row["project"]
             workflow_edits.trusted(root)
             result = json.loads(row["result"])
             if result.get("truncated") or result.get("incomplete"):
                 raise TaskError("Cannot apply incomplete output.", 409)
-            edits = workflow_edits.parse(result["output"])
+            delivery = result.get("delivery")
+            if delivery:
+                if db.execute("SELECT 1 FROM delivery_rework WHERE previous=?", (tid,)).fetchone():
+                    raise TaskError("This delivery was superseded by a revision.", 409)
+                artifact = result["artifact"]
+                if base_commit(Path(root)) != artifact["base"]:
+                    raise TaskError("The project commit changed. Run the workflow again.", 409)
+                edits = delivery["files"]
+                if not edits:
+                    raise TaskError("Review at most 16 files per delivery.", 409)
+            elif json.loads(row["input"]).get("propose_edits"):
+                edits = workflow_edits.parse(result["output"])
+            else:
+                raise TaskError("This task cannot edit files.", 409)
+
+            def review(edit, version=None):
+                if delivery:
+                    return workflow_edits.delivery_review(root, artifact["workspace"], edit, version)
+                return workflow_edits.review(root, edit, version)
+
             decided = dict(db.execute("SELECT path, decision FROM edit_decisions WHERE task=?", (tid,)))
             if action == "preview":
                 files = []
@@ -461,7 +487,7 @@ class Tasks:
                         files.append({"path": path, "decision": decided[path]})
                         continue
                     try:
-                        item = workflow_edits.review(root, edit)
+                        item = review(edit)
                     except TaskError as error:
                         files.append({"path": path, "error": str(error)})
                         continue
@@ -478,7 +504,7 @@ class Tasks:
             _, path, version, _ = preview
             if action == "apply":
                 edit = next(item for item in edits if item["path"] == path)
-                workflow_edits.review(root, edit, version)
+                review(edit, version)
             db.execute("INSERT INTO edit_decisions VALUES (?, ?, ?, ?)", (tid, path, action, time.time()))
             return {"decision": action}
 
@@ -593,6 +619,10 @@ class Tasks:
                 raise TaskError("Choose an approval level.")
         elif {"approval", "bindings", "coordinate", "limits", "delegates", "routing"} & body.keys():
             raise TaskError("Approval levels require a supported workflow.", 409)
+        if "rework_of" in body:
+            if not plan or plan["id"] not in ("feature-delivery", "bug-fix") or not isinstance(body["rework_of"], str):
+                raise TaskError("Choose a delivery to revise.", 409)
+            data["rework_of"] = body["rework_of"]
         if body.get("propose_edits"):
             if executor not in EXTERNAL or plan or body["propose_edits"] is not True:
                 raise TaskError("Choose an external agent for project edits.", 409)
@@ -616,6 +646,15 @@ class Tasks:
                     if row["input"] != saved or row["project"] != project:
                         raise TaskError("This task ID is already in use.", 409)
                     return self.public(row, True)
+                if "rework_of" in data:
+                    parent = db.execute("""SELECT input, result FROM tasks WHERE id=? AND project=? AND source IS ?
+                                           AND status='completed'""", (data["rework_of"], project, source)).fetchone()
+                    if (not parent or not json.loads(parent["result"]).get("delivery")
+                            or json.loads(parent["input"])["workflow"]["id"] != plan["id"]
+                            or db.execute("SELECT 1 FROM delivery_rework WHERE previous=?",
+                                          (data["rework_of"],)).fetchone()):
+                        raise TaskError("Choose the latest delivery in this conversation.", 409)
+                    db.execute("INSERT INTO delivery_rework VALUES (?, ?)", (data["rework_of"], tid))
                 state = "running"
                 if plan:
                     cfg = self.workflow_config(data, cwd)

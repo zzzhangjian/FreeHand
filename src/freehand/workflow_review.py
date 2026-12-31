@@ -532,6 +532,14 @@ class PlanRun:
             return {"error": error}
         if self.kind == "batch":
             summary["output"] += "\n\n" + "\n".join(f"{k}. {self.processed[k]}" for k in self.items)
+        if self.delivery:
+            required = ["test", "review"] if self.kind == "feature-delivery" else ["test"]
+            artifact = self.delivery.artifact
+            verified = all(results.get(key, {}).get("passed") is True
+                           and results[key].get("artifact") == artifact for key in required)
+            if verified and artifact and results.get("implement", {}).get("artifact") == artifact:
+                summary["delivery"] = {"files": self.delivery.files, "count": self.delivery.file_count,
+                                       "reports": {key: results[key]["output"] for key in required}}
         usage = [item.get("usage") for item in calls]
         costs = [item.get("cost_usd") for item in calls]
         return {**summary, "usage": {key: sum(item[key] for item in usage) for key in usage[0]} if all(usage) else None,

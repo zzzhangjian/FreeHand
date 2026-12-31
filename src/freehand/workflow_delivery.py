@@ -25,6 +25,7 @@ class Delivery:
         self.base = self.current = None
         self.version = 0
         self.artifact = {}
+        self.files = []
         self.validators = {}
 
     def checkout(self, patch=None):
@@ -53,11 +54,20 @@ class Delivery:
         git("read-tree", self.commit)
         if patch is not None:
             git("apply", "--cached", "--whitespace=nowarn", "-", data=patch.encode())
-            changes = git("diff", "--cached", "--raw", "-z", "--no-renames", self.commit).split(b"\0")
+            changes = git("diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", self.commit).split(b"\0")
             if not changes[0] or any(line.split()[1] not in (b"100644", b"100755")
                                      or line.split()[-1] not in (b"A", b"M") for line in changes[:-1:2]):
                 raise TaskError("Delivery patches must add or modify regular files.")
             git("diff", "--cached", "--check", self.commit)
+            self.files = []
+            self.file_count = len(changes) // 2
+            if len(changes) <= 33:
+                for raw, name in zip(changes[:-1:2], changes[1::2]):
+                    mode, target, old, new, action = raw.decode("ascii").split()
+                    path = name.decode("utf-8", "replace")
+                    self.files.append({"path": path, "before": None if action == "A" else old, "after": new,
+                                       "supported": name == path.encode() and target == (
+                                           "100644" if action == "A" else mode[1:])})
         work = f"--work-tree={tree}"
         git(work, "checkout-index", "--all", "--index")
 

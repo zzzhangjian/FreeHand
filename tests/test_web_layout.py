@@ -9,11 +9,12 @@ import pytest
 
 import test_web_e2e as e2e
 import test_workbench as wb
-from freehand import session
+from freehand import session, workflow_templates
 from test_web_workbench import start
 
 chrome_page = e2e.chrome_page
 client = wb.client
+TEMPLATE_COUNT = len(workflow_templates.catalog())
 
 
 def menu_item(page, label):
@@ -412,7 +413,7 @@ def test_workflow_cards_fit_all_templates(client, chrome_page, language):
     page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
     start(page, client, wb.create(client))
     page.eval(f"freehandLanguage('{language}'); void openSettings('workflows')")
-    page.wait_for("document.querySelectorAll('.flow-card').length === 8")
+    page.wait_for(f"document.querySelectorAll('.flow-card').length === {TEMPLATE_COUNT}")
     title = "通用任务分工" if language == "zh" else "General task division"
     assert page.eval("document.querySelector('[data-template=task-division] .flow-card strong').textContent") == title
     for width in (390, 1280):
@@ -452,7 +453,7 @@ def test_desktop_task_template_favorites_and_apply_preserve_draft(client, chrome
         dialog.close();
         void openSettings('workflows');
     })()""")
-    page.wait_for("document.querySelectorAll('.workflow-template').length === 8")
+    page.wait_for(f"document.querySelectorAll('.workflow-template').length === {TEMPLATE_COUNT}")
     page.eval("""(() => {
         const select = (id) => document.querySelector('.workflow-template[data-template="' + id + '"]');
         for (const id of ['code-review', 'feature-delivery']) select(id).querySelector('button:nth-child(2)').click();
@@ -1351,6 +1352,30 @@ def test_desktop_task_runs_other_templates(client, chrome_page, template, depth,
             page.eval("document.querySelector('.workflow-view [data-node=implement] button').click()")
             wait_until(lambda: list(downloads.glob("workflow-*-v1.patch")), timeout=5)
             assert next(downloads.glob("workflow-*-v1.patch")).read_text() == PATCH
+            page.wait_for("document.querySelectorAll('.delivery-review > details').length === 2")
+            assert "checks passed" in page.eval("document.querySelector('.delivery-review').textContent")
+            if page.eval("Boolean(view.overview.project_edits)"):
+                session.set_trust(client.hub.cwd, True)
+                sample = client.hub.cwd / "sample.txt"
+                page.eval("document.querySelector('.delivery-review .edit-preview').click()")
+                page.wait_for("document.querySelector('.delivery-review').innerText.includes('Local changes')")
+                assert sample.read_text() == "local edits\n"
+                sample.write_text("old\n")
+                page.eval("document.querySelector('.delivery-review .edit-preview').click()")
+                page.wait_for("document.querySelector('.delivery-review .edit-add')?.textContent.includes('candidate')")
+                page.eval("document.querySelector('.delivery-review .edit-apply').click()")
+                page.wait_for("dialog.open")
+                page.eval("dialog.querySelector('.row .danger').click()")
+                page.wait_for("document.querySelector('.delivery-progress').textContent.includes('Applied 1')")
+                assert sample.read_text() == "candidate\n"
+            page.eval("""document.querySelector('.delivery-review textarea').value = 'Handle empty input';
+                document.querySelector('.request-revision').click()""")
+            page.wait_for("dialog.open && dialog.querySelectorAll('.workflow-route').length === 6")
+            materials = page.eval("dialog.querySelectorAll('textarea')[1].value")
+            assert "Handle empty input" in materials and PATCH in materials
+            page.eval("[...dialog.querySelectorAll('button')].find(b => b.textContent === 'Run workflow').click()")
+            page.wait_for("Boolean(document.querySelector('.workflow-approval button'))")
+            assert len(fake.requests) == len(steps)
         assert not page.exceptions
     finally:
         fake.close()
@@ -1420,7 +1445,7 @@ def test_desktop_task_tree_edit_copy_move_and_reopen(client, chrome_page, reques
     start(page, client, wb.create(client))
     page.eval("freehandLanguage('en'); void openSettings('workflows')")
     page.wait_for("Boolean(document.querySelector('[data-template=task-division] .workflow-tree-editor'))")
-    assert page.eval("""document.querySelectorAll('.flow-card .flow-preview').length === 8 &&
+    assert page.eval(f"""document.querySelectorAll('.flow-card .flow-preview').length === {TEMPLATE_COUNT} &&
         [...document.querySelectorAll('.flow-preview')].every(graph =>
             graph.querySelector('path') && graph.querySelector('.flow-node').getBoundingClientRect().width > 0)""")
     page.eval("""const t = document.querySelector('[data-template=task-division]');
@@ -1537,7 +1562,7 @@ def test_desktop_task_legacy_service_keeps_library_readable(client, chrome_page,
     start(page, client, wb.create(client))
     page.eval("freehandLanguage('en'); void openSettings('workflows')")
     page.wait_for("Boolean(document.querySelector('.workflow-compatibility'))")
-    assert page.eval("document.querySelectorAll('.workflow-template').length") == 8
+    assert page.eval("document.querySelectorAll('.workflow-template').length") == TEMPLATE_COUNT
     assert not page.eval("Boolean(document.querySelector('.workflow-tree-editor'))")
     assert not page.exceptions
 
@@ -1614,7 +1639,7 @@ def test_desktop_agent_settings_apply_to_bots_and_new_workflows(client, chrome_p
     page.wait_for("dialog.open && Boolean(dialog.querySelector('.workflow-form select'))")
     assert page.eval("dialog.querySelector('.workflow-form input[placeholder]').value") == "fixture/model"
     page.eval("dialog.close(); void openSettings('workflows')")
-    page.wait_for("document.querySelectorAll('.workflow-template').length === 8")
+    page.wait_for(f"document.querySelectorAll('.workflow-template').length === {TEMPLATE_COUNT}")
     page.eval("document.querySelector('.workflow-template[data-template=code-review] button').click()")
     page.wait_for("dialog.open && Boolean(dialog.querySelector('.workflow-plan-draft'))")
     assert page.eval("dialog.querySelector('[name=parallel]').value") == "1"
@@ -1671,7 +1696,7 @@ def test_desktop_workflow_designer_pan_zoom_and_save_layout(client, chrome_page)
         designerForm.querySelector('input').value = 'Design layout';
         designerForm.requestSubmit()""")
     page.wait_for("!document.querySelector('.workflow-designer') && "
-                  "document.querySelectorAll('.flow-card').length === 9")
+                  f"document.querySelectorAll('.flow-card').length === {TEMPLATE_COUNT + 1}")
     page.eval("design(document.querySelector('.flow-cards > details'))")
     assert page.eval("firstNode().style.left") == moved
     assert page.eval("canvas().querySelectorAll('path').length") == 3
@@ -1707,7 +1732,8 @@ def test_desktop_designer_component_palette(client, chrome_page):
     assert page.eval("palette('condition').disabled")
     page.eval("""studio.querySelector('form input').value = 'Parallel pair';
         studio.querySelector('form').requestSubmit()""")
-    page.wait_for("!document.querySelector('.workflow-designer') && document.querySelectorAll('.flow-card').length > 8")
+    page.wait_for("!document.querySelector('.workflow-designer') && "
+                  f"document.querySelectorAll('.flow-card').length === {TEMPLATE_COUNT + 1}")
     page.eval("""document.querySelector('[data-template=task-division] .open-designer').click()""")
     page.wait_for("Boolean(document.querySelector('.designer-viewport'))")
     page.eval("""const panel = document.querySelector('.workflow-designer');
@@ -1718,7 +1744,7 @@ def test_desktop_designer_component_palette(client, chrome_page):
         panel.querySelector('[data-component=join]').click();
         panel.querySelector('form input').value = 'Audit choice';
         panel.querySelector('form').requestSubmit()""")
-    page.wait_for("document.querySelectorAll('.flow-card').length === 10")
+    page.wait_for(f"document.querySelectorAll('.flow-card').length === {TEMPLATE_COUNT + 2}")
     tree = client.request("/api/workflow-templates/saved")[1]["templates"][0]["preset"]["tree"]
     assert tree["added"][0]["contains"] == "audit"
     assert tree["dependencies"]["extra4"] == ["extra2", "extra3"]
@@ -1758,7 +1784,7 @@ def test_desktop_designer_named_fields_and_predicate(client, chrome_page):
     mapFlowField('inputs', 'score', 'extra1', 'score');
     inDesigner('form input').value = 'Score test';
     inDesigner('form').requestSubmit()""")
-    page.wait_for("document.querySelectorAll('.flow-card').length === 9")
+    page.wait_for(f"document.querySelectorAll('.flow-card').length === {TEMPLATE_COUNT + 1}")
     page.eval("editFlow(document.querySelector('.flow-cards > details')); inDesigner('[data-key=extra2]').click()")
     assert page.eval("inDesigner('[name=expression]').value") == "score >= 80 and score <= 100"
     assert page.eval("inDesigner('[data-mapping=inputs] select').value") == "extra1"
