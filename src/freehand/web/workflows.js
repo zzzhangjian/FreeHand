@@ -158,7 +158,7 @@
   const localized = (item, key) => document.documentElement.lang === "zh-CN" ? item[`${key}_zh`] : item[key];
   const favoritesKey = "freehand.workflowFavorites";
 
-  function templateNodes(template) {
+  function templateNodes(template, bindings) {
     const list = el("ol", "workflow-template-nodes");
     const roles = new Map(template.nodes.map((node) => [node.id, localized(node, "role")]));
     for (const node of template.nodes) {
@@ -166,6 +166,7 @@
       if (node.dependencies.length) {
         line.append(el("small", "muted raw", ` ← ${node.dependencies.map((id) => roles.get(id)).join(", ")}`));
       }
+      if (bindings?.[node.id]) line.append(el("div", "muted raw", routeLabel(bindings[node.id])));
       list.append(line);
     }
     return list;
@@ -242,6 +243,88 @@
     if (project) await templateDraft(project, currentProject ? view.session : null, templateRef(template));
   }
 
+  const reviewScope = (bindings) => {
+    if (!bindings) return tr(scopeText);
+    const parts = [tr("The lead plans, evaluates and can request one revision.")];
+    if (Object.values(bindings).some((route) => route.executor !== "model")) {
+      parts.push(tr("Agents can read project files. Reports go to the lead."));
+    }
+    return parts.join(" ");
+  };
+
+  function routeLabel(route) {
+    return [tr(executors[route.executor]), route.connection, route.model || tr("Use the CLI default")]
+      .filter(Boolean).join(" · ");
+  }
+
+  function reviewRoutes(plan, capability, initial, field) {
+    const profiles = capability.connections.filter((item) => item.supported);
+    const container = el("section", "workflow-review-nodes");
+    const controls = new Map();
+    for (const node of plan.nodes) {
+      const lead = node.id === "lead";
+      const saved = initial.bindings?.[node.id] || (lead ? initial : {});
+      const row = el("fieldset", "workflow-template workflow-route");
+      row.dataset.node = node.id;
+      const mode = el("select"), profile = el("select"), model = el("input");
+      mode.name = node.id;
+      mode.setAttribute("aria-label", localized(node, "role"));
+      model.maxLength = 1000;
+      if (!lead) mode.append(new Option(tr("Same as lead"), "inherit"));
+      for (const id of ["model", "freehand", ...external]) {
+        const label = tr(executors[id]);
+        const option = new Option(label, id);
+        option.disabled = external.includes(id)
+          ? !capability.tools.some((tool) => tool.id === id && tool.execution === "read_only")
+          : !profiles.length || (id === "freehand" && !capability.freehand);
+        if (option.disabled) option.textContent = label + " · " + tr("Unavailable");
+        mode.append(option);
+      }
+      for (const item of profiles) profile.append(new Option(item.name, item.id));
+      const desired = saved.connection || capability.active_connection;
+      if (profiles.some((p) => p.id === desired)) profile.value = desired;
+      else if (saved.connection) profile.selectedIndex = -1;
+      const defaultModel = () => profiles.find((item) => item.id === profile.value)?.model || "";
+      const wanted = initial.bindings?.[node.id]?.executor || (lead && initial.template === plan.id && saved.executor);
+      if (wanted) mode.value = wanted;
+      else mode.selectedIndex = [...mode.options].findIndex((option) => !option.disabled);
+      const connectionField = field(tr("Review connection"), profile);
+      const modelField = field(tr("Model"), model);
+      const update = () => {
+        const cli = external.includes(mode.value);
+        connectionField.hidden = cli || mode.value === "inherit";
+        modelField.hidden = mode.value === "inherit";
+        model.placeholder = cli ? tr("Use the CLI default") : "";
+        model.value = cli ? "" : defaultModel();
+      };
+      update();
+      if (saved.model && saved.executor === mode.value) model.value = saved.model;
+      mode.addEventListener("change", update);
+      profile.addEventListener("change", update);
+      row.append(el("legend", "raw", localized(node, "role")), mode, connectionField, modelField);
+      container.append(row);
+      controls.set(node.id, { mode, read: () => ({ executor: mode.value,
+        connection: external.includes(mode.value) ? null : profile.value, model: model.value.trim() }) });
+    }
+    const read = () => {
+      const lead = controls.get("lead").read();
+      const bindings = {};
+      for (const [key, control] of controls) {
+        if (key !== "lead" && control.mode.value !== "inherit") bindings[key] = control.read();
+      }
+      return { ...lead, bindings };
+    };
+    const scope = el("p", "muted");
+    function refresh() {
+      const { bindings, ...lead } = read();
+      const coordinated = lead.executor !== "model" || Object.keys(bindings).length > 0;
+      scope.textContent = reviewScope(coordinated ? { lead, ...bindings } : null);
+      return [...controls.values()].some(({ mode }) => !mode.value || mode.selectedOptions[0]?.disabled);
+    }
+    container.append(scope);
+    return { container, read, refresh };
+  }
+
   async function templateDraft(project, source, reference, selection = "", revision = null) {
     const key = draftKey(project, source);
     const previous = revision || recall(key, {}) || {};
@@ -264,23 +347,9 @@
         node.append(control);
         return node;
       };
-      const connection = el("select"), model = el("input");
-      model.maxLength = 1000;
-      const profiles = (capability?.connections || []).filter((item) => item.supported);
-      for (const profile of profiles) {
-        const option = el("option", "raw", profile.name);
-        option.value = profile.id;
-        connection.append(option);
-      }
-      const wanted = initial.connection || capability?.active_connection;
-      if (profiles.some((item) => item.id === wanted)) connection.value = wanted;
-      const defaultModel = () => profiles.find((item) => item.id === connection.value)?.model || "";
-      model.value = initial.executor === "model" && initial.connection === connection.value && initial.model
-        ? initial.model : defaultModel();
+      const routes = capability && reviewRoutes(plan, capability, initial, field);
       const payload = () => ({ ...reference, goal: goal.value, materials: materials.value });
-      const reviewOptions = () => capability && ({
-        executor: "model", connection: connection.value, model: model.value.trim(),
-      });
+      const reviewOptions = () => routes?.read();
       const remember = () => keep(key, { ...initial, ...payload(), ...reviewOptions() });
       const actions = el("div", "workflow-actions");
       const save = el("button", "btn ink", "Save draft"), error = el("p", "workflow-error");
@@ -313,7 +382,7 @@
             diff.disabled = false;
           }
         }, "btn ink");
-        run.disabled = !profiles.length;
+        run.disabled = routes.refresh();
         const diff = button("Load current diff", async () => {
           diff.disabled = true;
           run.disabled = true;
@@ -328,11 +397,13 @@
             materials.value = combined;
             remember();
           } catch (failure) { error.textContent = failure.message; }
-          finally { diff.disabled = false; run.disabled = !profiles.length; }
+          finally { diff.disabled = false; run.disabled = routes.refresh(); }
         });
-        connection.addEventListener("change", () => { model.value = defaultModel(); remember(); });
-        form.append(diff, field("Review connection", connection), field("Model", model));
-        form.append(field(tr("Approval level"), level), el("p", "muted", tr(scopeText)));
+        routes.container.addEventListener("change", () => {
+          if (!diff.disabled) run.disabled = routes.refresh();
+          remember();
+        });
+        form.append(diff, routes.container, field(tr("Approval level"), level));
         actions.prepend(run);
       }
       form.append(templateNodes(plan), error, actions);
@@ -551,8 +622,9 @@
       const plan = task.workflow;
       if (!approval.childElementCount) {
         approval.append(el("strong", "raw", localized(plan, "name") + " v" + plan.version),
-          el("p", "raw", [tr(levels[task.approval]), task.connection, task.model].join(" · ")),
-          el("p", "muted", tr(scopeText)), templateNodes(plan));
+          el("p", "raw", task.bindings ? tr(levels[task.approval])
+            : [tr(levels[task.approval]), task.connection, task.model].join(" · ")),
+          el("p", "muted", reviewScope(task.bindings)), templateNodes(plan, task.bindings));
       }
       const date = new Date(evt.time * 1000).toLocaleString();
       approval.append(el("p", "muted raw", date + " · " + tr(reasons[evt.reason])));
@@ -571,9 +643,11 @@
           if (selected !== showSequence) return;
           void show(id);
           if (decision === "edit") {
-            const { goal, materials, executor, connection, model } = task;
+            const { goal, materials, executor, connection, model, bindings } = task;
+            const overrides = Object.fromEntries(Object.entries(bindings || {})
+              .filter(([key]) => key !== "lead" && !task.inherited?.includes(key)));
             await templateDraft(task.project, task.source, templateRef(plan), "",
-              { goal, materials, executor, connection, model });
+              { goal, materials, executor, connection, model, template: plan.id, bindings: overrides });
           }
         } catch (failure) {
           error.textContent = failure.message;
@@ -601,7 +675,9 @@
           const state = task.status === "stopped" ? nodeStatus.stopped : nodeStatus.pending;
           const role = localized(node, "role");
           title.textContent = role + " · " + tr(state);
-          details.append(title, content);
+          details.append(title);
+          if (task.bindings) details.append(el("p", "muted raw", routeLabel(task.bindings[node.id])));
+          details.append(content);
           nodes.append(details);
           nodeRows.set(node.id, { title, content, role, state: "pending" });
         }
@@ -613,7 +689,7 @@
         if (evt.kind === "text") text += evt.text;
         if (evt.kind === "tool") {
           toolStatus.hidden = false;
-          toolStatus.textContent = tr("Tool $1", evt.name);
+          toolStatus.textContent = [nodeRows.get(evt.node)?.role, tr("Tool $1", evt.name)].filter(Boolean).join(" · ");
         }
         if (evt.kind === "node" && nodeRows.has(evt.node)) {
           const row = nodeRows.get(evt.node);
@@ -621,9 +697,18 @@
           row.title.textContent = row.role + " · " + tr(nodeStatus[evt.status]);
           const result = evt.result;
           const usage = result.usage;
-          row.content.textContent = [result.error, result.output,
+          const decision = result.decision;
+          let report = result.output;
+          if (decision?.revise) {
+            report = [tr("Review feedback"), nodeRows.get(decision.revise)?.role, decision.feedback].join(" · ");
+          } else if (decision) {
+            report = Object.entries(decision).map(([key, value]) => nodeRows.get(key)?.role + " · " + value)
+              .join("\n");
+          }
+          const entry = [result.error, result.actual_model, report,
             usage && tr("$1 input tokens · $2 output tokens", usage.input_tokens, usage.output_tokens),
           ].filter(Boolean).join("\n\n");
+          if (entry) row.content.textContent = [row.content.textContent, entry].filter(Boolean).join("\n\n");
         }
       }
       for (const row of nodeRows.values()) {

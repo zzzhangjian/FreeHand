@@ -1899,6 +1899,13 @@ export default {
   "Manual review required": "Cần kiểm tra thủ công",
   "Three model calls share the materials. No tools or file changes.":
     "Ba lần gọi mô hình dùng chung tài liệu. Không dùng công cụ hay thay đổi tệp.",
+  "Unavailable": "Không khả dụng",
+  "Model only": "Chỉ mô hình",
+  "Same as lead": "Giống trưởng nhóm",
+  "The lead plans, evaluates and can request one revision.":
+    "Trưởng nhóm lập kế hoạch, đánh giá và có thể yêu cầu sửa một lần.",
+  "Agents can read project files. Reports go to the lead.":
+    "Tác nhân có thể đọc tệp dự án. Báo cáo được gửi cho trưởng nhóm.",
   "Run review": "Chạy rà soát",
   "Review connection": "Kết nối dùng để rà soát",
   "Load current diff": "Tải các thay đổi hiện tại",

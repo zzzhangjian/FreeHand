@@ -1,4 +1,4 @@
-"""WorkFreeHand single-node tasks, owned by the local service."""
+"""WorkFreeHand tasks, owned by the local service."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -20,7 +20,7 @@ from freehand.workflow_executors import (CLI_VERSION, CommandTask, EXTERNAL, Fre
                                         TOOL_TIMEOUT, TaskError, agent_binary, agent_environment, command_available,
                                         freehand_available, opencode_environment, opencode_version_supported)
 from freehand.workbench import WorkbenchError, read_git
-from freehand.workflow_approval import audit, initial_decision, review_scope
+from freehand.workflow_approval import audit, initial_decision, review_scope, uses_tools
 from freehand.workflow_review import PlanRun
 
 ACTIVE = ("running", "stopping")
@@ -184,6 +184,30 @@ def run_model(agent: DirectModel, goal: str, emit) -> dict:
             "cost_usd": agent.meta["cost_usd"] if usage and agent.meta["cost_known"] else None}
 
 
+def review_binding(raw):
+    if not isinstance(raw, dict) or set(raw) - {"executor", "model", "connection"}:
+        raise TaskError("Invalid review node configuration.")
+    name, model, connection = raw.get("executor"), raw.get("model"), raw.get("connection")
+    if name not in ("model", "freehand", *EXTERNAL):
+        raise TaskError("Choose a supported review executor.", 409)
+    models = connections.clean_models([model]) if model is not None else []
+    if name in EXTERNAL:
+        if connection or (models and models[0].startswith("-")):
+            raise TaskError("Choose an agent model without a separate API connection.")
+    elif not isinstance(connection, str) or not connection or not models:
+        raise TaskError("Choose a connection and model for each reviewer.")
+    return {"executor": name, "connection": connection or None, "model": models[0] if models else None}
+
+
+def command_identity(command):
+    try:
+        path = Path(command.binary).resolve(strict=True)
+        stat = path.stat()
+    except OSError:
+        raise TaskError("Review agent is unavailable.", 409) from None
+    return [str(path), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, command.argv]
+
+
 class Tasks:
     def __init__(self) -> None:
         self.path = auth.home() / "workflows.sqlite3"
@@ -313,13 +337,13 @@ class Tasks:
         if materials and len(goal.strip() + MATERIAL_SEPARATOR + materials) > INPUT_LIMIT:
             raise TaskError(f"The goal and materials must fit within {INPUT_LIMIT} characters.")
         plan = None
-        if body.get("template") == "code-review" and executor == "model":
+        if body.get("template") == "code-review" and executor in ("model", "freehand", *EXTERNAL):
             if not cwd or not materials:
                 raise TaskError("Choose a project and provide review materials.")
             plan = workflow_templates.bind(body)
             plan.pop("inputs")
         elif body.get("template") is not None:
-            raise TaskError("Only the code review template can run with a model connection.", 409)
+            raise TaskError("Choose a supported code review executor.", 409)
         depth = plan["max_depth"] if plan else 1
         if (executor not in ("demo", "model", "freehand", *EXTERNAL)
                 or type(body.get("depth", depth)) is not int or body.get("depth", depth) != depth):
@@ -338,11 +362,20 @@ class Tasks:
         if materials:
             data["materials"] = materials
         if plan:
+            overrides = body.get("bindings", {})
+            if (not isinstance(overrides, dict) or set(overrides) - {"correctness", "coverage"}
+                    or type(body.get("coordinate", False)) is not bool):
+                raise TaskError("Invalid review role or coordination mode.")
+            if overrides or executor != "model" or body.get("coordinate"):
+                lead = review_binding({"executor": executor, "model": model, "connection": body.get("connection")})
+                data["inherited"] = [key for key in ("correctness", "coverage") if key not in overrides]
+                data["bindings"] = {"lead": lead, "correctness": lead, "coverage": lead,
+                                    **{key: review_binding(value) for key, value in overrides.items()}}
             data["workflow"] = plan
             data["approval"] = body.get("approval", "ask")
             if data["approval"] not in ("ask", "auto", "full"):
                 raise TaskError("Choose an approval level.")
-        elif "approval" in body:
+        elif {"approval", "bindings", "coordinate"} & body.keys():
             raise TaskError("Approval levels require a supported workflow.", 409)
         saved, project = json.dumps(data, sort_keys=True), str(cwd) if cwd else ""
         with self.lock:
@@ -355,13 +388,13 @@ class Tasks:
                     return self.public(row, True)
                 state = "running"
                 if plan:
-                    cfg = self.model_config(connection, model, cwd)
+                    cfg = self.review_config(data, cwd)
                     scope = review_scope(tid, project, data, cfg)
                     decision = initial_decision(data)
                     if decision[0] == "pending":
                         state = "pending"
                     else:
-                        runner = self.plan_runner(tid, plan, cfg)
+                        runner = self.plan_runner(tid, data, cfg, Path(project))
                 else:
                     runner = self.executor(tid, executor, connection, model, cwd)
                 db.execute("""INSERT INTO tasks (id, project, created, status, owner, title, source, input, result)
@@ -369,7 +402,7 @@ class Tasks:
                            (tid, project, time.time(), state, self.owner, data["goal"].splitlines()[0][:80],
                             source, saved))
                 if plan:
-                    self.event(db, tid, "approval", audit(scope, *decision))
+                    self.event(db, tid, "approval", audit(scope, *decision, uses_tools(data)))
                 self.event(db, tid, "status", {"status": state})
                 if state == "pending":
                     db.execute("INSERT INTO task_notifications VALUES (?, ?)", (tid, time.time()))
@@ -397,14 +430,14 @@ class Tasks:
                 state = "rejected"
                 if choice == "approve":
                     project = Path(row["project"])
-                    cfg = self.model_config(data["connection"], data["model"], project)
+                    cfg = self.review_config(data, project)
                     plan = data["workflow"]
                     current = workflow_templates.bind({"template": plan["id"], "version": plan["version"]})
                     current.pop("inputs")
                     if (current != plan or not project.is_dir() or str(project.resolve()) != row["project"]
                             or review_scope(tid, row["project"], data, cfg) != body["scope"]):
                         raise TaskError("Review scope changed. Edit and resubmit the plan.", 409)
-                    runner = self.plan_runner(tid, plan, cfg)
+                    runner = self.plan_runner(tid, data, cfg, Path(project))
                     state = "running"
                 self.close_approval(db, tid, body["scope"], state, choice)
             if state == "running":
@@ -412,10 +445,12 @@ class Tasks:
             return self.detail(tid)
 
     def close_approval(self, db, tid, scope, state, choice):
+        saved = db.execute("SELECT input FROM tasks WHERE id = ?", (tid,)).fetchone()
+        tools = uses_tools(json.loads(saved["input"]))
         db.execute("UPDATE tasks SET status = ?, owner = ? WHERE id = ?", (state, self.owner, tid))
         db.execute("DELETE FROM task_notifications WHERE task = ?", (tid,))
         outcome = "approved" if state == "running" else state
-        self.event(db, tid, "approval", audit(scope, outcome, "user", choice))
+        self.event(db, tid, "approval", audit(scope, outcome, "user", choice, tools))
         self.event(db, tid, "status", {"status": state})
 
     def launch(self, tid, data, runner):
@@ -426,9 +461,37 @@ class Tasks:
         except RuntimeError:
             self.finish(tid, "failed", {"error": "The task worker could not start."})
 
-    def plan_runner(self, tid, plan, cfg):
-        return PlanRun(plan, {item["id"]: self.direct_model(f"{tid}-{item['id']}", cfg)
-                              for item in plan["nodes"]})
+    def review_config(self, data, cwd):
+        if "bindings" not in data:
+            return self.model_config(data["connection"], data["model"], cwd)
+        resolved = {}
+        for key, route in data["bindings"].items():
+            name = route["executor"]
+            if name in EXTERNAL:
+                resolved[key] = command_identity(CommandTask(name, cwd, route["model"]))
+            else:
+                if name == "freehand" and not freehand_available():
+                    raise TaskError("Freehand tool tasks require an available macOS shell sandbox.", 409)
+                resolved[key] = self.model_config(route["connection"], route["model"], cwd)
+        return resolved
+
+    def plan_runner(self, tid, data, cfg, cwd):
+        def create(key, attempt):
+            route = data.get("bindings", {}).get(key, data)
+            name = route["executor"]
+            config = cfg[key] if "bindings" in data else cfg
+            if not cwd.is_dir() or cwd.resolve() != cwd:
+                raise TaskError("The review project has changed.", 409)
+            if name in EXTERNAL:
+                runner = CommandTask(name, cwd, route["model"])
+                if command_identity(runner) != config:
+                    raise TaskError("Review agent changed after approval.", 409)
+                return runner
+            if name == "freehand":
+                return FreehandTask(cwd, config)
+            return self.direct_model(f"{tid}-{key}-{attempt}", config)
+
+        return PlanRun(data["workflow"], create, coordinated="bindings" in data)
 
     def executor(self, tid: str, executor: str, connection: str | None, model: str | None, cwd: Path | None):
         if executor == "demo":
@@ -480,14 +543,18 @@ class Tasks:
                 flushed = time.monotonic()
 
         tool_events = 0
+        tool_lock = threading.Lock()
 
-        def tool(name: str, started: bool) -> None:
+        def tool(name: str, started: bool, node=None) -> None:
             nonlocal tool_events
-            if tool_events >= 200 or not isinstance(name, str) or not re.fullmatch(r"[\w.:-]{1,64}", name):
+            if not isinstance(name, str) or not re.fullmatch(r"[\w.:-]{1,64}", name):
                 return
+            with tool_lock:
+                if tool_events >= 200:
+                    return
+                tool_events += 1
             with self.connect() as db:
-                self.event(db, tid, "tool", {"name": name, "started": started})
-            tool_events += 1
+                self.event(db, tid, "tool", {"name": name, "started": started, "node": node})
 
         def progress(node_id: str, state: str, result: dict) -> None:
             with self.connect() as db:
@@ -503,7 +570,10 @@ class Tasks:
                 prompt = data["goal"]
                 if data.get("materials"):
                     prompt += MATERIAL_SEPARATOR + data["materials"]
-                result = runner.run_task(prompt, emit, progress if isinstance(runner, PlanRun) else tool)
+                if isinstance(runner, PlanRun):
+                    result = runner.run_task(prompt, emit, progress, tool)
+                else:
+                    result = runner.run_task(prompt, emit, tool)
                 if result.get("error"):
                     status = "failed"
                 if len(result.get("output", "")) > OUTPUT_LIMIT:

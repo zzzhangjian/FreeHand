@@ -1111,3 +1111,63 @@ def test_long_names_give_way_and_leave_what_is_beside_them_whole(client, chrome_
     }})()""")
     assert not chrome_page.exceptions
 
+
+
+def test_desktop_task_configures_mixed_review_and_retains_draft(client, chrome_page, tmp_path, monkeypatch):
+    from fakes import FakeResponses, say
+    from freehand import workflows
+    from test_workflows import fake_cli
+
+    fake_cli(monkeypatch, tmp_path, """
+import json, sys
+assert sys.argv[1:] == ["codex", "chief"]
+prompt = sys.stdin.read()
+if "Assign a specific" in prompt:
+    result = {"correctness":"inspect errors", "coverage":"check tests"}
+else:
+    assert "first finding" in prompt and "second finding" in prompt
+    result = {"accept":"mixed result"}
+print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":json.dumps(result)}}))
+print(json.dumps({"type":"turn.completed"}))
+""")
+    monkeypatch.setattr(workflows, "agent_binary", lambda name: "codex" if name == "codex" else None)
+    fake = FakeResponses([[say("first finding")], [say("second finding")]])
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none",
+                                "model": "gpt-test"})
+        session.set_trust(client.hub.cwd, False)
+        page = chrome_page
+        page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform:'darwin'};"})
+        start(page, client, wb.create(client))
+        page.eval("freehandLanguage('en'); void openSettings('workflows')")
+        page.wait_for("Boolean(document.querySelector('[data-template=code-review]'))")
+        page.eval("document.querySelector('[data-template=code-review] button').click()")
+        page.wait_for("dialog.open && dialog.querySelectorAll('.workflow-route').length === 3")
+        page.eval("""(() => {
+            const form = dialog.querySelector('form');
+            form.querySelector('textarea').value = 'Review this change';
+            form.querySelectorAll('textarea')[1].value = 'example patch';
+            for (const [role, model] of [['lead','chief'], ['correctness','inspector'], ['coverage','tester']]) {
+                const mode = form.querySelector('[name=' + role + ']');
+                mode.value = role === 'lead' ? 'codex' : 'model';
+                mode.dispatchEvent(new Event('change', {bubbles: true}));
+                mode.closest('fieldset').querySelector('input').value = model;
+            }
+            form.requestSubmit();
+        })()""")
+        page.wait_for("!dialog.open")
+        page.eval("document.querySelector('.workflow-from-chat').click()")
+        page.wait_for("dialog.open && dialog.querySelectorAll('.workflow-route').length === 3")
+        assert page.eval("[...dialog.querySelectorAll('fieldset input')].map(i=>i.value)") == [
+            "chief", "inspector", "tester"]
+        page.eval("[...dialog.querySelectorAll('button')].find(b => b.textContent === 'Run review').click()")
+        page.wait_for("Boolean(document.querySelector('.workflow-approval button'))")
+        card = page.eval("document.querySelector('.workflow-approval').textContent")
+        assert all(name in card for name in ("Codex", "chief", "inspector", "tester", "read project files"))
+        assert not fake.requests
+        page.eval("document.querySelector('.workflow-approval button').click()")
+        page.wait_for("document.querySelector('.workflow-view .workflow-output')?.textContent === 'mixed result'")
+        assert sorted(request["model"] for request in fake.requests) == ["inspector", "tester"]
+        assert not page.exceptions
+    finally:
+        fake.close()

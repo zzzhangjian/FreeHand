@@ -203,3 +203,173 @@ def test_review_policy_checks_intent_and_falls_back_when_unavailable(monkeypatch
 
     monkeypatch.setattr(workflow_approval, "matches_review", unavailable)
     assert workflow_approval.initial_decision(data) == ("pending", "policy", "unavailable")
+
+
+def test_review_codex_lead_revises_one_branch_and_preserves_routes(client, tmp_path, monkeypatch):
+    from test_workflows import fake_cli
+
+    fake_cli(monkeypatch, tmp_path, """
+import sys, json
+name, model = sys.argv[1:]
+prompt = sys.stdin.read()
+assert "diff --git" in prompt
+if name == "claude":
+    assert model == "tester" and "test gaps" in prompt and "edge cases" not in prompt
+    print(json.dumps({"type":"result", "subtype":"success", "result":"coverage report"}))
+else:
+    assert name == "codex" and model == "coordinator"
+    if "Assign a specific" in prompt:
+        result = {"correctness":"edge cases", "coverage":"test gaps"}
+    else:
+        assert "coverage report" in prompt
+        if "corrected report" in prompt:
+            result = {"accept":"combined"}
+        else:
+            assert "initial report" in prompt
+            result = {"revise":"correctness", "feedback":"include example"}
+    print(json.dumps({"type":"item.completed", "item":{"type":"agent_message", "text":json.dumps(result)}}))
+    print(json.dumps({"type":"turn.completed"}))
+""")
+    fake = FakeResponses([[say("initial report")], [say("corrected report")]])
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none"})
+        body = goal(template="code-review", version=1, executor="codex", model="coordinator", approval="auto",
+                    materials="diff --git a/a b/a\n@@ -1 +1 @@\n-old\n+new",
+                    bindings={"coverage": {"executor": "claude", "model": "tester"},
+                              "correctness": {"executor": "model", "connection": "current", "model": "specialist"}})
+        path = f"/api/tasks/{body['id']}"
+        code, task = client.request("/api/tasks", body)
+        assert code == 200 and task["status"] == "pending", task
+        assert not fake.requests and task["events"][0]["tools"]
+        assert client.request("/api/tasks", {**body, "bindings": {}})[0] == 409
+        decision = {"decision": "approve", "scope": task["events"][0]["scope"]}
+        assert client.request(path + "/approval", decision)[0] == 200
+        wait_until(lambda: client.request(path)[1]["status"] != "running", timeout=10)
+        task = client.request(path)[1]
+        assert task["status"] == "completed", task
+        assert task["result"]["output"] == "combined"
+        assert [request["model"] for request in fake.requests] == ["specialist"] * 2
+        assert "edge cases" in str(fake.requests[0]["input"]) and "coverage report" not in str(fake.requests)
+        assert "include example" in str(fake.requests[1]["input"])
+        assert "initial report" in str(fake.requests[1]["input"])
+        completed = [e["node"] for e in task["events"] if e["kind"] == "node" and e["status"] == "completed"]
+        assert sorted(completed) == ["correctness", "correctness", "coverage", "lead"]
+    finally:
+        fake.close()
+
+
+def test_review_per_role_connections_and_approval_invalidation(client):
+    lead = FakeResponses([[say('{"correctness":"bounds","coverage":"negative tests"}')],
+                          [say("test evidence")], [say('{"accept":"accepted"}')]])
+    other = FakeResponses([[say("bounds evidence")]])
+    try:
+        config = {"provider": "openai-responses", "auth": "none", "api_base": lead.url + "/v1"}
+        child = {**config, "api_base": other.url + "/v1"}
+        session.write_settings({**config, "connections": {"other": {"name": "Other", "config": child}}})
+        body = goal(template="code-review", version=1, executor="model", model="chief", connection="current",
+                    materials="sample", bindings={
+                        "correctness": {"executor": "model", "connection": "other", "model": "bounds-checker"},
+                        "coverage": {"executor": "model", "connection": "current", "model": "tester"}})
+        path = f"/api/tasks/{body['id']}"
+        task = client.request("/api/tasks", body)[1]
+        decision = {"decision": "approve", "scope": task["events"][0]["scope"]}
+        session.write_settings({**config, "connections": {"other": {"name": "Other", "config": config}}})
+        assert client.request(path + "/approval", decision)[0] == 409
+        assert not lead.requests and not other.requests
+        session.write_settings({**config, "connections": {"other": {"name": "Other", "config": child}}})
+        assert client.request(path + "/approval", decision)[0] == 200
+        wait_until(lambda: client.request(path)[1]["status"] != "running")
+        task = client.request(path)[1]
+        assert task["status"] == "completed", task
+        assert task["result"]["usage"] == {"input_tokens": 4003, "output_tokens": 200}
+        assert [r["model"] for r in lead.requests] == ["chief", "tester", "chief"]
+        assert [r["model"] for r in other.requests] == ["bounds-checker"]
+        assert all(text in str(lead.requests[-1]["input"]) for text in ("bounds evidence", "test evidence"))
+    finally:
+        lead.close()
+        other.close()
+
+
+def test_review_rejects_invalid_roles_and_unvalidated_lead_plan(client):
+    fake = FakeResponses([[say('{"correctness":"a","coverage":"b","extra":"unauthorized"}')]])
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none"})
+        body = goal(template="code-review", version=1, executor="model", connection="current", model="chief",
+                    approval="full", materials="patch", coordinate=True)
+        for bindings in ({"lead": {}}, {"coverage": {"executor": "demo"}},
+                         {"coverage": {"executor": "codex", "model": "--unsafe"}}, {"correctness": None}):
+            assert client.request("/api/tasks", {**body, "bindings": bindings})[0] in (400, 409)
+        assert not fake.requests
+        path = f"/api/tasks/{body['id']}"
+        assert client.request("/api/tasks", body)[0] == 200
+        wait_until(lambda: client.request(path)[1]["status"] == "failed")
+        assert len(fake.requests) == 1
+        assert sum(e.get("status") == "blocked" for e in client.request(path)[1]["events"]) == 2
+    finally:
+        fake.close()
+
+
+@pytest.mark.parametrize("executor", ["claude", "pi", "opencode", "freehand"])
+def test_agent_lead_plans_and_accepts_model_reports(client, executor, monkeypatch, tmp_path):
+    from freehand.workflow_executors import freehand_available
+    from test_workflows import fake_cli
+
+    plan = '{"correctness":"edge cases","coverage":"regressions"}'
+    verdict = '{"accept":"review complete"}'
+    steps = [[say("first report")], [say("second report")]]
+    if executor == "freehand":
+        if not freehand_available():
+            pytest.skip("Freehand requires the macOS sandbox")
+        steps = [[say(plan)], *steps, [say(verdict)]]
+    else:
+        fake_cli(monkeypatch, tmp_path, f"""
+import json, sys
+name, model = sys.argv[1:]
+assert model == "chief"
+prompt = sys.stdin.read()
+if "Assign a specific" in prompt:
+    answer = {plan!r}
+else:
+    assert "first report" in prompt and "second report" in prompt
+    answer = {verdict!r}
+if name == "claude":
+    print(json.dumps(dict(type="result", subtype="success", result=answer)))
+elif name == "pi":
+    message = dict(role="assistant", content=[dict(type="text", text=answer)], stopReason="stop")
+    print(json.dumps(dict(type="agent_end", messages=[message])))
+else:
+    print(json.dumps(dict(type="text", part=dict(text=answer))))
+    print(json.dumps(dict(type="step_finish", part=dict(reason="stop"))))
+""")
+    fake = FakeResponses(steps)
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none"})
+        reviewer = {"executor": "model", "model": "reviewer", "connection": "current"}
+        body = goal(template="code-review", version=1, executor=executor, model="chief", approval="full",
+                    materials="example", connection="current" if executor == "freehand" else None,
+                    bindings={"correctness": reviewer, "coverage": reviewer})
+        path = f"/api/tasks/{body['id']}"
+        code, task = client.request("/api/tasks", body)
+        assert code == 200, task
+        wait_until(lambda: client.request(path)[1]["status"] != "running", timeout=10)
+        task = client.request(path)[1]
+        assert task["status"] == "completed", task
+        assert task["result"]["output"] == "review complete"
+        if executor == "freehand":
+            assert [r["model"] for r in fake.requests] == ["chief", "reviewer", "reviewer", "chief"]
+            assert all(s in str(fake.requests[-1]["input"]) for s in ("first report", "second report"))
+    finally:
+        fake.close()
+
+
+def test_lead_cannot_request_another_revision_or_change_assignments():
+    from freehand.workflow_review import lead_response
+
+    feedback = '{"revise":"coverage","feedback":"cite evidence"}'
+    assert lead_response(feedback, "evaluate")["revise"] == "coverage"
+    with pytest.raises(TaskError):
+        lead_response(feedback, "final")
+    with pytest.raises(TaskError):
+        lead_response('{"revise":"lead","feedback":"change roles"}', "evaluate")
+    with pytest.raises(TaskError):
+        lead_response('{"accept":"done","executor":"other"}', "evaluate")

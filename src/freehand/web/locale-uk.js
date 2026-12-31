@@ -1918,6 +1918,13 @@ export default {
   "Manual review required": "Потрібна ручна перевірка",
   "Three model calls share the materials. No tools or file changes.":
     "Три виклики моделі використовують спільні матеріали. Без інструментів і змін файлів.",
+  "Unavailable": "Недоступно",
+  "Model only": "Лише модель",
+  "Same as lead": "Як у керівника",
+  "The lead plans, evaluates and can request one revision.":
+    "Керівник планує, оцінює й може один раз запросити доопрацювання.",
+  "Agents can read project files. Reports go to the lead.":
+    "Агенти можуть читати файли проєкту. Звіти отримує керівник.",
   "Run review": "Почати перевірку",
   "Review connection": "З’єднання для перевірки",
   "Load current diff": "Завантажити поточні зміни",

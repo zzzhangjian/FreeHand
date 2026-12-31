@@ -1920,6 +1920,12 @@ export default {
   "Manual review required": "Wymagana ręczna weryfikacja",
   "Three model calls share the materials. No tools or file changes.":
     "Trzy wywołania modelu korzystają z materiałów. Bez narzędzi i zmian w plikach.",
+  "Unavailable": "Niedostępne",
+  "Model only": "Tylko model",
+  "Same as lead": "Jak lider",
+  "The lead plans, evaluates and can request one revision.": "Lider planuje, ocenia i może poprosić o jedną poprawkę.",
+  "Agents can read project files. Reports go to the lead.":
+    "Agenci mogą czytać pliki projektu. Raporty trafiają do lidera.",
   "Run review": "Uruchom przegląd",
   "Review connection": "Połączenie do przeglądu",
   "Load current diff": "Wczytaj bieżące różnice",

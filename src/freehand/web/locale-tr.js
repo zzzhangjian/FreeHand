@@ -1905,6 +1905,13 @@ export default {
   "Manual review required": "Elle inceleme gerekiyor",
   "Three model calls share the materials. No tools or file changes.":
     "Üç model çağrısı aynı malzemeyi kullanır. Araç kullanılmaz ve dosyalar değişmez.",
+  "Unavailable": "Kullanılamıyor",
+  "Model only": "Yalnızca model",
+  "Same as lead": "Liderle aynı",
+  "The lead plans, evaluates and can request one revision.":
+    "Lider planlar, değerlendirir ve bir kez düzeltme isteyebilir.",
+  "Agents can read project files. Reports go to the lead.":
+    "Ajanlar proje dosyalarını okuyabilir. Raporlar lidere gider.",
   "Run review": "İncelemeyi başlat",
   "Review connection": "İnceleme bağlantısı",
   "Load current diff": "Mevcut değişiklikleri yükle",

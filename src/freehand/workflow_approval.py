@@ -1,4 +1,4 @@
-"""Local approval policy for a fixed, tool-free review. No model sees inputs during evaluation."""
+"""Local approval policy for a fixed review graph. No model sees inputs during evaluation."""
 import hashlib
 import json
 import re
@@ -10,7 +10,7 @@ from freehand.workflow_executors import TaskError
 def review_scope(tid, project, data, cfg):
     plan = data["workflow"]
     if (plan["id"] != "code-review" or plan["version"] != 1 or plan["max_depth"] != 2
-            or data["executor"] != "model" or len(plan["nodes"]) != 3):
+            or len(plan["nodes"]) != 3):
         raise TaskError("Unsupported review scope.", 409)
     # Bind the resolved destination without persisting connection settings in the audit log.
     encoded = json.dumps([tid, project, data, cfg], sort_keys=True).encode()
@@ -29,11 +29,17 @@ def matches_review(goal, materials):
                 and re.search(r"(?m)^[+-](?![+-]{2}).", materials))
 
 
+def uses_tools(data):
+    return any(route["executor"] != "model" for route in data.get("bindings", {}).values())
+
+
 def initial_decision(data):
     mode = data["approval"]
     if mode == "full":
         return "approved", "user", "full"
     if mode == "auto":
+        if uses_tools(data):
+            return "pending", "policy", "uncertain"
         try:
             if matches_review(data["goal"], data["materials"]):
                 return "approved", "policy", "matched"
@@ -43,6 +49,6 @@ def initial_decision(data):
     return "pending", "user", "ask"
 
 
-def audit(scope, decision, actor, reason):
+def audit(scope, decision, actor, reason, tools):
     return {"scope": scope, "decision": decision, "actor": actor, "reason": reason, "time": time.time(),
-            "node": "lead", "action": "code-review", "attempt": 1, "tools": False}
+            "node": "lead", "action": "code-review", "attempt": 1, "tools": tools}

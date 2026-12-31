@@ -1920,6 +1920,13 @@ export default {
   "Manual review required": "Perlu peninjauan manual",
   "Three model calls share the materials. No tools or file changes.":
     "Tiga panggilan model berbagi materi. Tanpa alat atau perubahan berkas.",
+  "Unavailable": "Tidak tersedia",
+  "Model only": "Model saja",
+  "Same as lead": "Sama dengan pemimpin",
+  "The lead plans, evaluates and can request one revision.":
+    "Pemimpin merencanakan, mengevaluasi, dan dapat meminta satu revisi.",
+  "Agents can read project files. Reports go to the lead.":
+    "Agen dapat membaca berkas proyek. Laporan dikirim ke pemimpin.",
   "Run review": "Jalankan tinjauan",
   "Review connection": "Koneksi untuk tinjauan",
   "Load current diff": "Muat perubahan saat ini",
