@@ -1606,7 +1606,10 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "stop":
             return hub.tasks.stop(parts[2])
         if parts == ["api", "task-executors", "probe"]:
-            return workflows.capabilities(probe=True)
+            model = data.get("pi_model", "")
+            if not isinstance(model, str) or len(model) > 1000 or model.lstrip().startswith("-") or "\0" in model:
+                raise ApiError(400, "Invalid Pi model.")
+            return workflows.capabilities(probe=True, pi_model=model.strip())
         if parts == ["api", "projects", "rename"]:
             hub.rename_project(data.get("path"), data.get("name"))
             return {"ok": True}

@@ -1895,4 +1895,8 @@ export default {
   "Non-interactive command detected": "Wykryto polecenie nieinteraktywne",
   "Non-interactive command unverified": "Nie zweryfikowano polecenia nieinteraktywnego",
   "Tool $1": "Narzędzie $1",
+  "Local credentials detected": "Wykryto lokalne dane logowania",
+  "Sign-in status unverified": "Nie zweryfikowano stanu logowania",
+  "Select a model to check Pi credentials": "Wybierz model, aby sprawdzić dane logowania Pi",
+  "Check versions and credentials": "Sprawdź wersje i dane logowania",
 };

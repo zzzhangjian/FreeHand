@@ -185,6 +185,7 @@ class Events:
         self.model = self.session = None
         self.usage = self.cost = None
         self.done = self.failed = False
+        self.error = None
 
     def codex(self, event: dict) -> None:
         kind = event.get("type")
@@ -268,6 +269,20 @@ class Events:
                 self.cost = (self.cost or 0) + cost
         elif kind == "error":
             self.failed = True
+            error = event.get("error") or {}
+            data = error.get("data") or {}
+            status = data.get("statusCode")
+            message = data.get("message")
+            if error.get("name") == "ProviderModelNotFoundError" or (
+                status == 400 and isinstance(message, str) and "model is not supported" in message.lower()
+            ):
+                self.error = "OpenCode could not use this model. Choose a model supported by the connected provider."
+            elif error.get("name") == "ProviderAuthError" or status == 401:
+                self.error = "OpenCode could not authenticate. Sign in again or check the provider API key."
+            elif status == 403:
+                self.error = "The OpenCode provider denied access. Check the account's model permissions."
+            elif status == 429:
+                self.error = "The OpenCode provider rate-limited this request. Check its limits before retrying."
 
 
 class CommandTask:
@@ -343,6 +358,8 @@ class CommandTask:
                     self.process = None
         if self.cancelled.is_set():
             raise Cancelled()
+        if events.error:
+            raise TaskError(events.error)
         if code != 0 or events.failed or not events.done:
             suffix = f" (exit {code})" if code != 0 else ""
             raise TaskError(f"{LABELS[self.name]} did not complete the task{suffix}. Check its login and version.")

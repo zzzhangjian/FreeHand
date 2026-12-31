@@ -195,14 +195,18 @@
           unsupported: "Unsupported version" }[tool.status] || "");
         const support = tool.noninteractive === true ? tr("Non-interactive command detected")
           : tool.noninteractive === false ? tr("Non-interactive command unverified") : "";
+        const credentials = tr({ configured: "Local credentials detected", not_configured: "Needs you to sign in",
+          unverified: "Sign-in status unverified", select_model: "Select a model to check Pi credentials",
+        }[tool.credentials] || "");
         const fields = [executors[tool.id], tool.version, status + (tool.exit_code ? ` (${tool.exit_code})` : ""),
-          support, tool.path];
+          support, credentials, tool.credential_model, tool.path];
         return el("li", "", fields.filter(Boolean).join(" · "));
       }));
-      const probe = button("Check versions", async () => {
+      const probe = button("Check versions and credentials", async () => {
         probe.disabled = true;
         try {
-          const { tools } = await api("/api/task-executors/probe", {});
+          const pi_model = mode.value === "pi" ? externalModel.value.trim() : "";
+          const { tools } = await api("/api/task-executors/probe", { pi_model });
           for (const o of mode.options) {
             if (external.includes(o.value)) {
               o.disabled = tools.find((tool) => tool.id === o.value)?.execution !== "read_only";

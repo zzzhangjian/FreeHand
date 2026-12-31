@@ -1925,4 +1925,8 @@ export default {
   "Non-interactive command detected": "Nichtinteraktiver Befehl erkannt",
   "Non-interactive command unverified": "Nichtinteraktiver Befehl ungeprüft",
   "Tool $1": "Werkzeug $1",
+  "Local credentials detected": "Lokale Anmeldedaten erkannt",
+  "Sign-in status unverified": "Anmeldestatus ungeprüft",
+  "Select a model to check Pi credentials": "Modell auswählen, um Pi-Anmeldedaten zu prüfen",
+  "Check versions and credentials": "Versionen und Anmeldedaten prüfen",
 };

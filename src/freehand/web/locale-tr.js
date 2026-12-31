@@ -1880,4 +1880,8 @@ export default {
   "Non-interactive command detected": "Etkileşimsiz komut algılandı",
   "Non-interactive command unverified": "Etkileşimsiz komut doğrulanmadı",
   "Tool $1": "Araç $1",
+  "Local credentials detected": "Yerel kimlik bilgileri algılandı",
+  "Sign-in status unverified": "Oturum durumu doğrulanmadı",
+  "Select a model to check Pi credentials": "Pi kimlik bilgilerini denetlemek için model seçin",
+  "Check versions and credentials": "Sürümleri ve kimlik bilgilerini denetle",
 };

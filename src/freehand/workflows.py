@@ -32,9 +32,55 @@ TOOLS = {
 }
 MODEL_PROVIDERS = (providers.RESPONSES, providers.CHAT, providers.ANTHROPIC)
 TASK_SUMMARY = "id, project, created, status, owner, title, source"
+LOGIN_COMMANDS = {
+    "codex": ("login", "status"),
+    "claude": ("auth", "status", "--json"),
+    "opencode": ("auth", "list", "--pure"),
+}
 
 
-def capabilities(probe: bool = False) -> dict:
+def probe_credentials(name: str, path: str, env: dict, pi_model: str) -> str:
+    if name == "pi":
+        if not pi_model:
+            return "select_model"
+        args = ("auth", "check", "--model", pi_model, "--json", "--no-refresh")
+    else:
+        args = LOGIN_COMMANDS[name]
+    if name == "opencode":
+        env = {**env, "OPENCODE_DISABLE_MODELS_FETCH": "1"}
+    try:
+        result = subprocess.run([path, *args], stdin=subprocess.DEVNULL, capture_output=True,
+                                cwd=Path.home(), timeout=4, env=env)
+        output = (result.stdout or b"")[:16_384]
+        if name == "codex":
+            status = output + b"\n" + (result.stderr or b"")[:4096]
+            if result.returncode == 0 and re.search(rb"(?mi)^logged in\b", status):
+                return "configured"
+            if result.returncode == 1 and re.search(rb"(?mi)^not logged in\b", status):
+                return "not_configured"
+        elif name == "opencode" and result.returncode == 0:
+            credentials = re.search(rb"\b(\d+) credentials\b", output)
+            variables = re.search(rb"\b[1-9]\d* environment variables?\b", output)
+            if variables or (credentials and int(credentials[1]) > 0):
+                return "configured"
+            if credentials:
+                return "not_configured"
+        elif name in ("pi", "claude") and result.returncode in (0, 1):
+            status = json.loads(output)
+            if isinstance(status, dict):
+                if name == "claude" and type(status.get("loggedIn")) is bool:
+                    return "configured" if status["loggedIn"] else "not_configured"
+                if name == "pi":
+                    if status.get("status") == "ready" and result.returncode == 0:
+                        return "configured"
+                    if status.get("status") == "not_ready" and result.returncode == 1:
+                        return "not_configured"
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        pass
+    return "unverified"
+
+
+def capabilities(probe: bool = False, *, pi_model: str = "") -> dict:
     settings = connections.materialize(session.read_settings())
     profiles = [{"id": cid, "name": item["name"], "model": item["config"].get("model")
                  or session.DEFAULT_MODELS.get(item["config"].get("provider") or providers.RESPONSES, ""),
@@ -63,12 +109,20 @@ def capabilities(probe: bool = False) -> dict:
                 try:
                     help_result = subprocess.run([path, *help_args], stdin=subprocess.DEVNULL, capture_output=True,
                                                  cwd=Path.home(), timeout=4, env=env)
-                    help_text = help_result.stdout[:100_000].decode(errors="replace")
+                    output = (help_result.stdout or b"")[:100_000] + b"\n" + (help_result.stderr or b"")[:100_000]
+                    help_text = output.decode(errors="replace")
                     entry["noninteractive"] = not help_result.returncode and all(flag in help_text for flag in flags)
                 except (OSError, subprocess.TimeoutExpired):
                     entry["noninteractive"] = False
             if entry["status"] != "version_verified" or entry["noninteractive"] is False:
                 entry["execution"] = "unavailable"
+            if entry["execution"] == "read_only" and entry["noninteractive"]:
+                if name == "pi" and pi_model and "pi auth " not in help_text:
+                    entry["credentials"] = "unverified"
+                else:
+                    entry["credentials"] = probe_credentials(name, path, env, pi_model)
+                if name == "pi" and pi_model:
+                    entry["credential_model"] = pi_model
         tools.append(entry)
     return {"connections": profiles, "active_connection": settings["active_connection"], "tools": tools,
             "freehand": freehand_available()}

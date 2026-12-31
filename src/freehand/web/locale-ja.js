@@ -1706,4 +1706,8 @@ export default {
   "Non-interactive command detected": "非対話コマンドを検出しました",
   "Non-interactive command unverified": "非対話コマンドは未確認です",
   "Tool $1": "ツール $1",
+  "Local credentials detected": "ローカル認証情報を検出しました",
+  "Sign-in status unverified": "サインイン状態は未確認です",
+  "Select a model to check Pi credentials": "モデルを選択して Pi の認証情報を確認",
+  "Check versions and credentials": "バージョンと認証情報を確認",
 };

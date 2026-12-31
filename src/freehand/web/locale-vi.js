@@ -1874,4 +1874,8 @@ export default {
   "Non-interactive command detected": "Đã phát hiện lệnh không tương tác",
   "Non-interactive command unverified": "Chưa xác minh lệnh không tương tác",
   "Tool $1": "Công cụ $1",
+  "Local credentials detected": "Đã phát hiện thông tin xác thực cục bộ",
+  "Sign-in status unverified": "Chưa xác minh trạng thái đăng nhập",
+  "Select a model to check Pi credentials": "Chọn mẫu mô hình để kiểm tra thông tin xác thực của Pi",
+  "Check versions and credentials": "Kiểm tra phiên bản và thông tin xác thực",
 };

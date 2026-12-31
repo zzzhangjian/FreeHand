@@ -1906,4 +1906,8 @@ export default {
   "Non-interactive command detected": "Comando no interactivo detectado",
   "Non-interactive command unverified": "Comando no interactivo sin verificar",
   "Tool $1": "Herramienta $1",
+  "Local credentials detected": "Credenciales locales detectadas",
+  "Sign-in status unverified": "Estado de inicio de sesión sin verificar",
+  "Select a model to check Pi credentials": "Selecciona un modelo para comprobar las credenciales de Pi",
+  "Check versions and credentials": "Comprobar versiones y credenciales",
 };

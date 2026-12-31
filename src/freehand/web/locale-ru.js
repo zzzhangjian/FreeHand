@@ -1888,4 +1888,8 @@ export default {
   "Non-interactive command detected": "Обнаружена неинтерактивная команда",
   "Non-interactive command unverified": "Неинтерактивная команда не проверена",
   "Tool $1": "Инструмент $1",
+  "Local credentials detected": "Обнаружены локальные учётные данные",
+  "Sign-in status unverified": "Статус входа не проверен",
+  "Select a model to check Pi credentials": "Выберите модель для проверки учётных данных Pi",
+  "Check versions and credentials": "Проверить версии и учётные данные",
 };

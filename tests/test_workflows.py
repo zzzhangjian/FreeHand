@@ -192,8 +192,46 @@ def test_discovery_reports_only_verified_version_and_missing_tools(client, monke
     pi = next(tool for tool in items if tool["id"] == "pi")
     assert pi["version"] == "1.2.3" and pi["execution"] == "read_only"
     assert pi["noninteractive"]
+    assert pi["credentials"] == "select_model"
     assert all(tool["status"] == "missing" for tool in items if tool["id"] != "pi")
     assert called == [(["/installed/pi", "--version"], Path.home()), (["/installed/pi", "--help"], Path.home())]
+
+
+def test_external_probe_reports_only_credential_status(client, monkeypatch):
+    monkeypatch.setattr(workflows, "agent_binary", lambda name: f"/installed/{name}")
+    outputs = {
+        "codex": (("login", "status"), 0, b"Logged in using a private diagnostic"),
+        "claude": (("auth", "status", "--json"), 1, b'{"loggedIn": false, "email": "private diagnostic"}'),
+        "pi": (("auth", "check", "--model", "fixture/model", "--json", "--no-refresh"), 0,
+               b'{"status": "ready", "provider": "private diagnostic"}'),
+        "opencode": (("auth", "list", "--pure"), 0, b"0 credentials\n1 environment variable\nprivate diagnostic"),
+    }
+
+    def run(args, **kwargs):
+        name = Path(args[0]).name
+        if args[-1] == "--version":
+            return workflows.subprocess.CompletedProcess(args, 0, stdout=b"1.19.6")
+        if args[-1] == "--help":
+            flags = " ".join(workflows.TOOLS[name][1]) + " pi auth <command>"
+            if name == "opencode":
+                return workflows.subprocess.CompletedProcess(args, 0, stdout=b"", stderr=flags.encode())
+            return workflows.subprocess.CompletedProcess(args, 0, stdout=flags.encode())
+        arguments, code, stdout = outputs[name]
+        assert tuple(args[1:]) == arguments
+        if name == "opencode":
+            assert kwargs["env"]["OPENCODE_DISABLE_MODELS_FETCH"] == "1"
+        return workflows.subprocess.CompletedProcess(args, code, stdout=stdout)
+
+    monkeypatch.setattr(workflows.subprocess, "run", run)
+    status, data = client.request("/api/task-executors/probe", {"pi_model": "fixture/model"})
+    assert status == 200 and "private diagnostic" not in str(data)
+    tools = {tool["id"]: tool for tool in data["tools"]}
+    assert {name: item["credentials"] for name, item in tools.items()} == {
+        "codex": "configured", "claude": "not_configured", "pi": "configured", "opencode": "configured",
+    }
+    assert tools["pi"]["credential_model"] == "fixture/model"
+    assert all(tool["execution"] == "read_only" for tool in tools.values())
+    assert client.request("/api/task-executors/probe", {"pi_model": " --credentials"})[0] == 400
 
 
 @pytest.mark.skipif(not workflow_executors.freehand_available(), reason="macOS shell sandbox is unavailable")
@@ -318,6 +356,26 @@ time.sleep(30)
     assert client.request(path + "/stop", {})[0] == 200
     wait_until(lambda: client.request(path)[1]["status"] == "stopped", timeout=5)
     assert not client.request("/api/ping")[1]["busy"]
+
+
+@pytest.mark.parametrize(("http_status", "reason"), [
+    (400, "model supported"),
+    (401, "authenticate"),
+    (403, "permissions"),
+    (429, "rate-limited"),
+])
+def test_opencode_sanitizes_provider_failures(client, tmp_path, monkeypatch, http_status, reason):
+    event = {"type": "error", "error": {"name": "APIError", "data": {
+        "statusCode": http_status, "message": "The 'fixture' model is not supported. private diagnostic",
+    }}}
+    fake_cli(monkeypatch, tmp_path, f"print({json.dumps(event)!r})\nraise SystemExit(1)\n")
+    body = goal(executor="opencode", model="fixture/model", no_project=True)
+    assert client.request("/api/tasks", body)[0] == 200
+    path = f"/api/tasks/{body['id']}"
+    wait_until(lambda: client.request(path)[1]["status"] == "failed")
+    task = client.request(path)[1]
+    assert reason in task["result"]["error"]
+    assert "private diagnostic" not in str(task)
 
 
 def test_cli_launch_pins_read_only_options():

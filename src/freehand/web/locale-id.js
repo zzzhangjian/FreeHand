@@ -1895,4 +1895,8 @@ export default {
   "Non-interactive command detected": "Perintah noninteraktif terdeteksi",
   "Non-interactive command unverified": "Perintah noninteraktif belum diverifikasi",
   "Tool $1": "Alat $1",
+  "Local credentials detected": "Kredensial lokal terdeteksi",
+  "Sign-in status unverified": "Status masuk belum diverifikasi",
+  "Select a model to check Pi credentials": "Pilih model untuk memeriksa kredensial Pi",
+  "Check versions and credentials": "Periksa versi dan kredensial",
 };

@@ -1650,4 +1650,8 @@ export default {
   "Non-interactive command detected": "偵測到非互動指令",
   "Non-interactive command unverified": "非互動指令尚未驗證",
   "Tool $1": "工具 $1",
+  "Local credentials detected": "已偵測到本機憑證",
+  "Sign-in status unverified": "登入狀態尚未驗證",
+  "Select a model to check Pi credentials": "請選擇模型以檢查 Pi 憑證",
+  "Check versions and credentials": "檢查版本與憑證",
 };

@@ -144,6 +144,21 @@ print(json.dumps({'type': 'agent_end', 'messages': [
 ]}))
 """)
     monkeypatch.setattr(workflows, "agent_binary", lambda name: "pi" if name == "pi" else None)
+    run = workflows.subprocess.run
+
+    def cli_probe(args, **kwargs):
+        if args[0] != "pi":
+            return run(args, **kwargs)
+        if args[-1] == "--version":
+            output = b"1.2.3"
+        elif args[-1] == "--help":
+            output = b"pi auth <command> --mode --print"
+        else:
+            assert args[1:] == ["auth", "check", "--model", "fixture/model", "--json", "--no-refresh"]
+            output = b'{"status": "ready"}'
+        return workflows.subprocess.CompletedProcess(args, 0, output)
+
+    monkeypatch.setattr(workflows.subprocess, "run", cli_probe)
     page = chrome_page
     page.set_viewport(1280, 800)
     page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
@@ -157,7 +172,13 @@ print(json.dumps({'type': 'agent_end', 'messages': [
         mode.dispatchEvent(new Event('change'));
         form.querySelector('input[placeholder]').value = 'fixture/model';
         form.querySelector('textarea').value = 'Review the project';
-        form.requestSubmit();""")
+        const probes = form.querySelector('details');
+        probes.open = true;
+        probes.querySelector('button').click();""")
+    credentials = "已检测到本机凭据" if language == "zh" else "Local credentials detected"
+    page.wait_for("document.querySelector('.workflow-probes').textContent.includes("
+                  + json.dumps(credentials + " · fixture/model") + ")")
+    page.eval("dialog.querySelector('form').requestSubmit()")
     page.wait_for("document.querySelector('.workflow-output')?.textContent === 'Reviewed by Pi'")
     assert page.eval("document.querySelector('.workflow-tool').textContent") == tool_label
     assert page.eval("document.querySelector('.workflow-panel [role=status]').textContent.includes('Pi · actual-fixture')")
