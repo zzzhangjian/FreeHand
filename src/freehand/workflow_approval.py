@@ -1,17 +1,18 @@
-"""Local approval policy for a fixed review graph. No model sees inputs during evaluation."""
+"""Local approval policy for a built-in workflow graph. No model sees inputs during evaluation."""
 import hashlib
 import json
 import re
 import time
 
 from freehand.workflow_executors import TaskError
+from freehand.workflow_templates import BUILT_INS
 
 
-def review_scope(tid, project, data, cfg):
+def workflow_scope(tid, project, data, cfg):
     plan = data["workflow"]
-    if (plan["id"] != "code-review" or plan["version"] != 1 or plan["max_depth"] != 2
-            or len(plan["nodes"]) != 3):
-        raise TaskError("Unsupported review scope.", 409)
+    template = BUILT_INS.get((plan["id"], plan["version"]))
+    if not template or plan["nodes"] != template["nodes"] or plan["max_depth"] != template["max_depth"]:
+        raise TaskError("Unsupported workflow scope.", 409)
     # Bind the resolved destination without persisting connection settings in the audit log.
     encoded = json.dumps([tid, project, data, cfg], sort_keys=True).encode()
     return hashlib.sha256(encoded).hexdigest()
@@ -38,7 +39,7 @@ def initial_decision(data):
     if mode == "full":
         return "approved", "user", "full"
     if mode == "auto":
-        if uses_tools(data):
+        if uses_tools(data) or data.get("workflow", {}).get("id", "code-review") != "code-review":
             return "pending", "policy", "uncertain"
         try:
             if matches_review(data["goal"], data["materials"]):
@@ -49,6 +50,6 @@ def initial_decision(data):
     return "pending", "user", "ask"
 
 
-def audit(scope, decision, actor, reason, tools):
+def audit(scope, decision, actor, reason, data, base):
     return {"scope": scope, "decision": decision, "actor": actor, "reason": reason, "time": time.time(),
-            "node": "lead", "action": "code-review", "attempt": 1, "tools": tools}
+            "node": "lead", "action": data["workflow"]["id"], "attempt": 1, "tools": uses_tools(data), "base": base}

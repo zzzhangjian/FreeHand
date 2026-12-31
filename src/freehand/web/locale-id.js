@@ -1927,6 +1927,16 @@ export default {
     "Pemimpin merencanakan, mengevaluasi, dan dapat meminta satu revisi.",
   "Agents can read project files. Reports go to the lead.":
     "Agen dapat membaca berkas proyek. Laporan dikirim ke pemimpin.",
+  "Model-only verification is static. Project tests will not run.":
+    "Verifikasi hanya dengan model bersifat statis. Pengujian proyek tidak dijalankan.",
+  "Run workflow": "Jalankan alur kerja",
+  "Model connection": "Koneksi model",
+  "$1 levels · $2 nodes": "$1 tingkat · $2 simpul",
+  "Previous attempt": "Percobaan sebelumnya",
+  "Passed": "Lulus",
+  "Patches use isolated copies of Git HEAD. Local edits are excluded. No automatic merge.":
+    "Patch memakai salinan Git HEAD yang terisolasi. Perubahan lokal dikecualikan. Tidak ada "
+      + "penggabungan otomatis.",
   "Run review": "Jalankan tinjauan",
   "Review connection": "Koneksi untuk tinjauan",
   "Load current diff": "Muat perubahan saat ini",

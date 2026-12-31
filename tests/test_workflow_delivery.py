@@ -1,0 +1,184 @@
+"""Offline integration of the built-in workflows, including isolated three-level delivery."""
+from pathlib import Path
+import threading
+
+import pytest
+
+from fakes import FakeResponses, say
+from freehand import session
+from repl_driver import wait_until
+import test_server
+from test_workbench import git
+from test_workflows import goal
+
+client = test_server.client
+
+
+def start(client, fake, template, **options):
+    session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none"})
+    body = goal(template=template, version=1, executor="model", connection="current", model="lead",
+                goal="Deliver the requested result", **options)
+    status, task = client.request("/api/tasks", body)
+    assert status == 200, task
+    return task
+
+
+def finish(client, task):
+    path = f"/api/tasks/{task['id']}"
+    wait_until(lambda: client.request(path)[1]["status"] != "running", timeout=12)
+    return client.request(path)[1]
+
+
+def repo(client):
+    project = client.hub.cwd
+    git(project, "init")
+    (project / "sample.txt").write_text("old\n")
+    git(project, "add", "sample.txt")
+    git(project, "commit", "-m", "base")
+    (project / "sample.txt").write_text("local edits\n")
+    return project
+
+
+PLAN = '{"requirements":"spec","build":"implement and check","review":"independent check"}'
+BUILD = '{"implement":"edit sample","test":"verify sample"}'
+PATCH = "diff --git a/sample.txt b/sample.txt\n--- a/sample.txt\n+++ b/sample.txt\n@@ -1 +1 @@\n-old\n+candidate\n"
+PASS = '{"passed":true,"report":"checks passed"}'
+FAIL = '{"passed":false,"report":"fix the edge case"}'
+ACCEPT = '{"accept":"final result"}'
+
+
+def test_three_levels_pin_patch_and_invalidate_downstream_on_rework(client):
+    project = repo(client)
+    steps = [PLAN, "original specification", BUILD, PATCH, PASS, "original build", FAIL, ACCEPT,
+             BUILD, PATCH.replace("candidate", "revised"), PASS, "revised build", PASS, ACCEPT]
+    fake = FakeResponses([[say(s)] for s in steps])
+    try:
+        route = {"executor": "model", "model": "pinned-developer", "connection": "current"}
+        task = start(client, fake, "feature-delivery", approval="auto", bindings={"implement": route})
+        assert task["status"] == "pending" and not fake.requests
+        assert task["depth"] == 3 and len(task["workflow"]["nodes"]) == 6
+        event = task["events"][0]
+        assert event["action"] == "feature-delivery" and event["base"] == git(project, "rev-parse", "HEAD").strip()
+        decision = {"scope": event["scope"], "decision": "approve"}
+        assert client.request(f"/api/tasks/{task['id']}/approval", decision)[0] == 200
+        task = finish(client, task)
+        assert task["status"] == "completed", task["result"]
+        assert len(fake.requests) == len(steps)
+        assert [i for i, r in enumerate(fake.requests) if r["model"] == "pinned-developer"] == [3, 9]
+        assert "fix the edge case" in str(fake.requests[9]["input"])
+        assert "original specification" in str(fake.requests[12]["input"])
+        assert "+revised" in str(fake.requests[12]["input"]) and "+candidate" not in str(fake.requests[12]["input"])
+        assert "checks passed" in str(fake.requests[12]["input"])
+        events = [e for e in task["events"] if e["kind"] == "node"]
+        versions = [(e["node"], e["result"]["artifact"]) for e in events if e["status"] == "completed"
+                    and "artifact" in e["result"]]
+        assert [k for k, v in versions] == ["implement", "test", "build", "review"] * 2 + ["lead"]
+        for index, value in enumerate(("candidate", "revised")):
+            artifact = versions[index * 4][1]
+            assert artifact["version"] == index + 1
+            assert all(v == artifact for _, v in versions[index * 4:index * 4 + 4])
+            assert (Path(artifact["workspace"]) / "sample.txt").read_text() == value + "\n"
+        assert versions[-1][1] == versions[-2][1]
+        assert (project / "sample.txt").read_text() == "local edits\n"
+        assert not git(project, "diff", "--cached")
+    finally:
+        fake.close()
+
+
+def test_changed_head_invalidates_delivery_before_planning(client):
+    project = repo(client)
+    fake = FakeResponses([])
+    try:
+        task = start(client, fake, "feature-delivery")
+        git(project, "commit", "-am", "new base")
+        decision = {"scope": task["events"][0]["scope"], "decision": "approve"}
+        assert client.request(f"/api/tasks/{task['id']}/approval", decision)[0] == 409
+        assert not fake.requests
+    finally:
+        fake.close()
+
+
+def test_delivery_refuses_unapplicable_patch_and_blocks_consumers(client):
+    project = repo(client)
+    fake = FakeResponses([[say(s)] for s in (PLAN, "specification", BUILD, PATCH.replace("-old", "-unrelated"))])
+    try:
+        task = finish(client, start(client, fake, "feature-delivery", approval="full"))
+        assert task["status"] == "failed", task
+        assert {e["node"] for e in task["events"] if e.get("status") == "blocked"} == {
+            "lead", "review", "test", "build"}
+        assert len(fake.requests) == 4 and (project / "sample.txt").read_text() == "local edits\n"
+    finally:
+        fake.close()
+
+
+def test_draft_review_rechecks_revision_and_surfaces_unresolved_feedback(client):
+    plan = '{"draft":"write","review":"critique","revise":"correct","verify":"check"}'
+    steps = [plan, "draft one", "checklist", "draft two", FAIL, ACCEPT, "draft three", FAIL, ACCEPT]
+    fake = FakeResponses([[say(s)] for s in steps])
+    try:
+        task = finish(client, start(client, fake, "draft-review", approval="full"))
+        assert task["status"] == "failed" and "fix the edge case" in task["result"]["error"]
+        assert all(text in str(fake.requests[6]["input"]) for text in ("draft one", "checklist", "draft two"))
+        assert "draft three" in str(fake.requests[7]["input"]) and "draft two" not in str(fake.requests[7]["input"])
+        assert len(fake.requests) == len(steps)
+    finally:
+        fake.close()
+
+
+def test_division_parallel_branches_return_to_coordinator(client):
+    barrier = threading.Barrier(2)
+
+    def branch(request):
+        barrier.wait(timeout=5)
+        return [say("first result" if "research" in str(request["input"]) else "second result")]
+
+    fake = FakeResponses([[say('{"first":"research","second":"compare"}')], branch, branch, [say(ACCEPT)]])
+    try:
+        task = finish(client, start(client, fake, "task-division", approval="full"))
+        assert task["status"] == "completed", task
+        assert task["result"]["output"] == "final result"
+        assert all(text in str(fake.requests[3]["input"]) for text in ("first result", "second result"))
+    finally:
+        fake.close()
+
+
+def test_third_level_agent_checks_patched_files_in_isolation(client, tmp_path, monkeypatch):
+    from test_workflows import fake_cli
+
+    project = repo(client)
+    fake_cli(monkeypatch, tmp_path, """
+from pathlib import Path
+import json, sys
+assert sys.argv[1:] == ["pi", "pinned-test"]
+assert "candidate" in sys.stdin.read()
+actual = Path("sample.txt").read_text()
+assert actual == "candidate\\n"
+text = json.dumps(dict(passed=True, report="sample content matched"))
+message = dict(role="assistant", content=[dict(type="text", text=text)], stopReason="stop")
+print(json.dumps(dict(type="agent_end", messages=[message])))
+""")
+    steps = [PLAN, "specification", BUILD, PATCH, "verified", PASS, ACCEPT]
+    fake = FakeResponses([[say(s)] for s in steps])
+    try:
+        task = start(client, fake, "feature-delivery", approval="full",
+                     bindings={"test": {"executor": "pi", "model": "pinned-test"}})
+        task = finish(client, task)
+        assert task["status"] == "completed", task["result"]
+        assert "sample content matched" in str(fake.requests[-1]["input"])
+        assert (project / "sample.txt").read_text() == "local edits\n"
+    finally:
+        fake.close()
+
+
+def test_modified_candidate_is_rejected_before_review(client, tmp_path):
+    from freehand.workflow_delivery import Delivery, base_commit
+    from freehand.workflow_executors import TaskError
+
+    project = repo(client)
+    delivery = Delivery(project, tmp_path / "workspace", base_commit(project))
+    delivery.workspace("implement")
+    delivery.apply(PATCH)
+    path = delivery.workspace("test") / "sample.txt"
+    path.write_text("changed outside workflow\n")
+    with pytest.raises(TaskError, match="workspace changed"):
+        delivery.workspace("review")

@@ -158,11 +158,22 @@
   const localized = (item, key) => document.documentElement.lang === "zh-CN" ? item[`${key}_zh`] : item[key];
   const favoritesKey = "freehand.workflowFavorites";
 
+  function hierarchy(plan, node, element) {
+    let depth = 1;
+    while (node.parent) {
+      node = plan.nodes.find((item) => item.id === node.parent);
+      depth++;
+    }
+    element.dataset.depth = depth;
+    element.style.marginInlineStart = (depth - 1) * 12 + "px";
+  }
+
   function templateNodes(template, bindings) {
     const list = el("ol", "workflow-template-nodes");
     const roles = new Map(template.nodes.map((node) => [node.id, localized(node, "role")]));
     for (const node of template.nodes) {
       const line = el("li", "raw", roles.get(node.id));
+      hierarchy(template, node, line);
       if (node.dependencies.length) {
         line.append(el("small", "muted raw", ` ← ${node.dependencies.map((id) => roles.get(id)).join(", ")}`));
       }
@@ -243,9 +254,15 @@
     if (project) await templateDraft(project, currentProject ? view.session : null, templateRef(template));
   }
 
-  const reviewScope = (bindings) => {
+  const workflowScope = (plan, bindings) => {
     if (!bindings) return tr(scopeText);
     const parts = [tr("The lead plans, evaluates and can request one revision.")];
+    if (plan.id === "feature-delivery") {
+      parts.push(tr("Patches use isolated copies of Git HEAD. Local edits are excluded. No automatic merge."));
+      if ((bindings.test || bindings.lead).executor === "model") {
+        parts.push(tr("Model-only verification is static. Project tests will not run."));
+      }
+    }
     if (Object.values(bindings).some((route) => route.executor !== "model")) {
       parts.push(tr("Agents can read project files. Reports go to the lead."));
     }
@@ -257,7 +274,7 @@
       .filter(Boolean).join(" · ");
   }
 
-  function reviewRoutes(plan, capability, initial, field) {
+  function workflowRoutes(plan, capability, initial, field) {
     const profiles = capability.connections.filter((item) => item.supported);
     const container = el("section", "workflow-review-nodes");
     const controls = new Map();
@@ -266,6 +283,7 @@
       const saved = initial.bindings?.[node.id] || (lead ? initial : {});
       const row = el("fieldset", "workflow-template workflow-route");
       row.dataset.node = node.id;
+      hierarchy(plan, node, row);
       const mode = el("select"), profile = el("select"), model = el("input");
       mode.name = node.id;
       mode.setAttribute("aria-label", localized(node, "role"));
@@ -288,7 +306,7 @@
       const wanted = initial.bindings?.[node.id]?.executor || (lead && initial.template === plan.id && saved.executor);
       if (wanted) mode.value = wanted;
       else mode.selectedIndex = [...mode.options].findIndex((option) => !option.disabled);
-      const connectionField = field(tr("Review connection"), profile);
+      const connectionField = field(tr("Model connection"), profile);
       const modelField = field(tr("Model"), model);
       const update = () => {
         const cli = external.includes(mode.value);
@@ -317,8 +335,8 @@
     const scope = el("p", "muted");
     function refresh() {
       const { bindings, ...lead } = read();
-      const coordinated = lead.executor !== "model" || Object.keys(bindings).length > 0;
-      scope.textContent = reviewScope(coordinated ? { lead, ...bindings } : null);
+      const fixed = plan.id === "code-review" && lead.executor === "model" && !Object.keys(bindings).length;
+      scope.textContent = workflowScope(plan, fixed ? null : { lead, ...bindings });
       return [...controls.values()].some(({ mode }) => !mode.value || mode.selectedOptions[0]?.disabled);
     }
     container.append(scope);
@@ -333,10 +351,9 @@
     let plan, capability;
     try { plan = await api("/api/workflow-templates/plan", { ...reference, goal: "", materials: "" }); }
     catch (error) { toast(error.message); return; }
-    if (plan.id === "code-review") {
-      try { capability = await api("/api/task-executors"); }
-      catch (error) { toast(error.message); return; }
-    }
+    if (initial.template !== plan.id) delete initial.bindings;
+    try { capability = await api("/api/task-executors"); }
+    catch (error) { toast(error.message); return; }
     const next = await openDialog((box, done) => {
       const form = el("form", "workflow-form workflow-plan-draft"), goal = el("textarea"), materials = el("textarea");
       goal.value = initial.goal;
@@ -347,10 +364,10 @@
         node.append(control);
         return node;
       };
-      const routes = capability && reviewRoutes(plan, capability, initial, field);
+      const routes = workflowRoutes(plan, capability, initial, field);
       const payload = () => ({ ...reference, goal: goal.value, materials: materials.value });
-      const reviewOptions = () => routes?.read();
-      const remember = () => keep(key, { ...initial, ...payload(), ...reviewOptions() });
+      const workflowOptions = routes.read;
+      const remember = () => keep(key, { ...initial, ...payload(), ...workflowOptions() });
       const actions = el("div", "workflow-actions");
       const save = el("button", "btn ink", "Save draft"), error = el("p", "workflow-error");
       save.type = "submit";
@@ -360,18 +377,19 @@
         done("single");
       }), button("Choose a project", () => { remember(); done("project"); }));
       form.append(field("Task goal", goal), field("Materials", materials));
-      if (capability) {
+      {
         const level = el("select");
         level.name = "approval";
         for (const [value, label] of Object.entries(levels)) level.append(new Option(tr(label), value));
-        const run = button("Run review", async () => {
+        const review = plan.id === "code-review";
+        const run = button(review ? tr("Run review") : tr("Run workflow"), async () => {
           for (const control of actions.querySelectorAll("button")) control.disabled = true;
           diff.disabled = true;
           error.textContent = "";
           remember();
           try {
             const started = await api("/api/tasks", {
-              ...payload(), ...reviewOptions(), approval: level.value, id: initial.id, cwd: project, source,
+              ...payload(), ...workflowOptions(), approval: level.value, id: initial.id, cwd: project, source,
             });
             keep(key, null);
             done(started);
@@ -403,7 +421,8 @@
           if (!diff.disabled) run.disabled = routes.refresh();
           remember();
         });
-        form.append(diff, routes.container, field(tr("Approval level"), level));
+        if (review) form.append(diff);
+        form.append(routes.container, field(tr("Approval level"), level));
         actions.prepend(run);
       }
       form.append(templateNodes(plan), error, actions);
@@ -415,7 +434,7 @@
           const submitted = payload();
           await api("/api/workflow-templates/plan", submitted);
           if (form.isConnected && JSON.stringify(submitted) === JSON.stringify(payload())) {
-            keep(key, { ...initial, ...submitted, ...reviewOptions() });
+            keep(key, { ...initial, ...submitted, ...workflowOptions() });
             done(null);
           } else save.disabled = false;
         }
@@ -624,7 +643,8 @@
         approval.append(el("strong", "raw", localized(plan, "name") + " v" + plan.version),
           el("p", "raw", task.bindings ? tr(levels[task.approval])
             : [tr(levels[task.approval]), task.connection, task.model].join(" · ")),
-          el("p", "muted", reviewScope(task.bindings)), templateNodes(plan, task.bindings));
+          el("p", "muted", workflowScope(plan, task.bindings)), templateNodes(plan, task.bindings));
+        if (evt.base) approval.append(el("code", "raw", "HEAD · " + evt.base));
       }
       const date = new Date(evt.time * 1000).toLocaleString();
       approval.append(el("p", "muted raw", date + " · " + tr(reasons[evt.reason])));
@@ -668,18 +688,20 @@
       materials.hidden = !task.materials;
       materialText.textContent = task.materials || "";
       if (task.workflow && !nodeRows.size) {
-        nodes.append(el("h2", "", "Review nodes"));
+        nodes.append(el("h2", "", tr("$1 levels · $2 nodes", task.depth, task.workflow.nodes.length)));
         for (const node of task.workflow.nodes) {
           const details = el("details", "workflow-template"), title = el("summary", "raw");
           const content = el("pre", "workflow-preview-text raw");
           const state = task.status === "stopped" ? nodeStatus.stopped : nodeStatus.pending;
           const role = localized(node, "role");
           title.textContent = role + " · " + tr(state);
+          hierarchy(task.workflow, node, details);
+          details.dataset.node = node.id;
           details.append(title);
           if (task.bindings) details.append(el("p", "muted raw", routeLabel(task.bindings[node.id])));
           details.append(content);
           nodes.append(details);
-          nodeRows.set(node.id, { title, content, role, state: "pending" });
+          nodeRows.set(node.id, { title, content, role, details, state: "pending" });
         }
       }
       for (const evt of task.events) {
@@ -705,9 +727,25 @@
             report = Object.entries(decision).map(([key, value]) => nodeRows.get(key)?.role + " · " + value)
               .join("\n");
           }
-          const entry = [result.error, result.actual_model, report,
+          if (evt.node === "implement" && result.artifact && result.output) {
+            const patch = result.output, version = result.artifact.version;
+            const download = button(tr("Download") + " · v" + version + ".patch", () =>
+              saveBlob(new Blob([patch], { type: "text/plain" }), `workflow-${id}-v${version}.patch`));
+            row.details.append(download, el("pre", "workflow-preview-text raw", result.artifact.workspace));
+          }
+          const artifact = result.artifact;
+          const version = artifact && "v" + artifact.version + " · " + artifact.sha256.slice(0, 12);
+          const outcome = typeof result.passed === "boolean" && tr(result.passed ? "Passed" : "Failed");
+          const entry = [version, outcome, result.error, result.actual_model, report,
             usage && tr("$1 input tokens · $2 output tokens", usage.input_tokens, usage.output_tokens),
           ].filter(Boolean).join("\n\n");
+          if (result.phase === "invalidated") {
+            const history = el("details", "workflow-history");
+            history.append(el("summary", "", tr("Previous attempt")), el("pre", "workflow-preview-text raw",
+              row.content.textContent));
+            row.details.append(history);
+            row.content.textContent = "";
+          }
           if (entry) row.content.textContent = [row.content.textContent, entry].filter(Boolean).join("\n\n");
         }
       }

@@ -1926,6 +1926,15 @@ export default {
   "The lead plans, evaluates and can request one revision.": "Lider planuje, ocenia i może poprosić o jedną poprawkę.",
   "Agents can read project files. Reports go to the lead.":
     "Agenci mogą czytać pliki projektu. Raporty trafiają do lidera.",
+  "Model-only verification is static. Project tests will not run.":
+    "Sam model wykonuje tylko analizę statyczną. Testy projektu nie zostaną uruchomione.",
+  "Run workflow": "Uruchom przepływ",
+  "Model connection": "Połączenie modelu",
+  "$1 levels · $2 nodes": "Poziomy: $1 · Węzły: $2",
+  "Previous attempt": "Poprzednia próba",
+  "Passed": "Zaliczono",
+  "Patches use isolated copies of Git HEAD. Local edits are excluded. No automatic merge.":
+    "Łatki używają izolowanych kopii Git HEAD. Zmiany lokalne są pomijane. Bez automatycznego scalania.",
   "Run review": "Uruchom przegląd",
   "Review connection": "Połączenie do przeglądu",
   "Load current diff": "Wczytaj bieżące różnice",

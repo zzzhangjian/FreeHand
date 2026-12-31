@@ -1912,6 +1912,16 @@ export default {
     "Lider planlar, değerlendirir ve bir kez düzeltme isteyebilir.",
   "Agents can read project files. Reports go to the lead.":
     "Ajanlar proje dosyalarını okuyabilir. Raporlar lidere gider.",
+  "Model-only verification is static. Project tests will not run.":
+    "Model tek başına yalnızca statik kontrol yapar. Proje testleri çalıştırılmaz.",
+  "Run workflow": "İş akışını çalıştır",
+  "Model connection": "Model bağlantısı",
+  "$1 levels · $2 nodes": "$1 seviye · $2 düğüm",
+  "Previous attempt": "Önceki deneme",
+  "Passed": "Geçti",
+  "Patches use isolated copies of Git HEAD. Local edits are excluded. No automatic merge.":
+    "Yamalar Git HEAD’in yalıtılmış kopyalarını kullanır. Yerel değişiklikler dahil edilmez. Otomatik "
+      + "birleştirme yoktur.",
   "Run review": "İncelemeyi başlat",
   "Review connection": "İnceleme bağlantısı",
   "Load current diff": "Mevcut değişiklikleri yükle",

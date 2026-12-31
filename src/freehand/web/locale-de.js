@@ -1957,6 +1957,16 @@ export default {
     "Die Leitung plant, bewertet und kann eine Überarbeitung anfordern.",
   "Agents can read project files. Reports go to the lead.":
     "Agenten können Projektdateien lesen. Berichte gehen an die Leitung.",
+  "Model-only verification is static. Project tests will not run.":
+    "Die reine Modellprüfung ist statisch. Projekttests werden nicht ausgeführt.",
+  "Run workflow": "Workflow starten",
+  "Model connection": "Modellverbindung",
+  "$1 levels · $2 nodes": "$1 Ebenen · $2 Knoten",
+  "Previous attempt": "Vorheriger Versuch",
+  "Passed": "Bestanden",
+  "Patches use isolated copies of Git HEAD. Local edits are excluded. No automatic merge.":
+    "Patches nutzen isolierte Kopien von Git HEAD. Lokale Änderungen bleiben außen vor. Kein "
+      + "automatisches Zusammenführen.",
   "Run review": "Prüfung starten",
   "Review connection": "Verbindung für die Prüfung",
   "Load current diff": "Aktuellen Diff laden",

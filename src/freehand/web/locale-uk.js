@@ -1925,6 +1925,15 @@ export default {
     "Керівник планує, оцінює й може один раз запросити доопрацювання.",
   "Agents can read project files. Reports go to the lead.":
     "Агенти можуть читати файли проєкту. Звіти отримує керівник.",
+  "Model-only verification is static. Project tests will not run.":
+    "Модель виконує лише статичну перевірку. Тести проєкту не запускаються.",
+  "Run workflow": "Запустити процес",
+  "Model connection": "Підключення моделі",
+  "$1 levels · $2 nodes": "Рівнів: $1 · Вузлів: $2",
+  "Previous attempt": "Попередня спроба",
+  "Passed": "Пройдено",
+  "Patches use isolated copies of Git HEAD. Local edits are excluded. No automatic merge.":
+    "Патчі використовують окремі копії Git HEAD. Локальні зміни виключено. Автоматичного злиття немає.",
   "Run review": "Почати перевірку",
   "Review connection": "З’єднання для перевірки",
   "Load current diff": "Завантажити поточні зміни",

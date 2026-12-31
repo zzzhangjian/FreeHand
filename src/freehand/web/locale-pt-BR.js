@@ -1924,6 +1924,15 @@ export default {
   "The lead plans, evaluates and can request one revision.": "O líder planeja, avalia e pode solicitar uma revisão.",
   "Agents can read project files. Reports go to the lead.":
     "Os agentes podem ler arquivos do projeto. Os relatórios vão para o líder.",
+  "Model-only verification is static. Project tests will not run.":
+    "A verificação apenas pelo modelo é estática. Os testes do projeto não serão executados.",
+  "Run workflow": "Executar fluxo",
+  "Model connection": "Conexão do modelo",
+  "$1 levels · $2 nodes": "$1 níveis · $2 nós",
+  "Previous attempt": "Tentativa anterior",
+  "Passed": "Aprovado",
+  "Patches use isolated copies of Git HEAD. Local edits are excluded. No automatic merge.":
+    "Os patches usam cópias isoladas do Git HEAD. Edições locais ficam de fora. Sem mesclagem automática.",
   "Run review": "Iniciar revisão",
   "Review connection": "Conexão para a revisão",
   "Load current diff": "Carregar diferenças atuais",

@@ -1977,6 +1977,16 @@ export default {
     "Le responsable planifie, évalue et peut demander une révision.",
   "Agents can read project files. Reports go to the lead.":
     "Les agents peuvent lire les fichiers du projet. Les rapports vont au responsable.",
+  "Model-only verification is static. Project tests will not run.":
+    "La vérification par modèle seul est statique. Les tests du projet ne seront pas exécutés.",
+  "Run workflow": "Lancer le flux",
+  "Model connection": "Connexion au modèle",
+  "$1 levels · $2 nodes": "$1 niveaux · $2 nœuds",
+  "Previous attempt": "Tentative précédente",
+  "Passed": "Validé",
+  "Patches use isolated copies of Git HEAD. Local edits are excluded. No automatic merge.":
+    "Les correctifs utilisent des copies isolées de Git HEAD. Modifications locales exclues. Aucune "
+      + "fusion automatique.",
   "Run review": "Lancer la revue",
   "Review connection": "Connexion pour la revue",
   "Load current diff": "Charger les différences actuelles",

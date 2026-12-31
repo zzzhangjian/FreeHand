@@ -1906,6 +1906,15 @@ export default {
     "Trưởng nhóm lập kế hoạch, đánh giá và có thể yêu cầu sửa một lần.",
   "Agents can read project files. Reports go to the lead.":
     "Tác nhân có thể đọc tệp dự án. Báo cáo được gửi cho trưởng nhóm.",
+  "Model-only verification is static. Project tests will not run.":
+    "Xác minh chỉ bằng mô hình là kiểm tra tĩnh. Các kiểm thử dự án sẽ không chạy.",
+  "Run workflow": "Chạy quy trình",
+  "Model connection": "Kết nối mô hình",
+  "$1 levels · $2 nodes": "$1 cấp · $2 nút",
+  "Previous attempt": "Lần thử trước",
+  "Passed": "Đạt",
+  "Patches use isolated copies of Git HEAD. Local edits are excluded. No automatic merge.":
+    "Bản vá dùng bản sao riêng của Git HEAD. Không gồm thay đổi cục bộ. Không tự động hợp nhất.",
   "Run review": "Chạy rà soát",
   "Review connection": "Kết nối dùng để rà soát",
   "Load current diff": "Tải các thay đổi hiện tại",
