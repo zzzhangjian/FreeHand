@@ -1698,4 +1698,12 @@ export default {
   "Remove worktree?": "ワークツリーを削除しますか？",
   "Remove skill?": "スキルを削除しますか？",
   "restored": "復元しました",
+  "$1 running": "$1 件実行中",
+  "Search tasks": "タスクを検索",
+  "Tasks": "タスク",
+  "New task": "新規タスク",
+  "Use the CLI default": "CLI の既定モデルを使用",
+  "Non-interactive command detected": "非対話コマンドを検出しました",
+  "Non-interactive command unverified": "非対話コマンドは未確認です",
+  "Tool $1": "ツール $1",
 };

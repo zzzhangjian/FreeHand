@@ -1887,4 +1887,12 @@ export default {
   "Remove worktree?": "Hapus pohon kerja?",
   "Remove skill?": "Hapus keterampilan?",
   "restored": "Dipulihkan",
+  "$1 running": "$1 sedang berjalan",
+  "Search tasks": "Cari tugas",
+  "Tasks": "Tugas",
+  "New task": "Tugas baru",
+  "Use the CLI default": "Gunakan model bawaan CLI",
+  "Non-interactive command detected": "Perintah noninteraktif terdeteksi",
+  "Non-interactive command unverified": "Perintah noninteraktif belum diverifikasi",
+  "Tool $1": "Alat $1",
 };

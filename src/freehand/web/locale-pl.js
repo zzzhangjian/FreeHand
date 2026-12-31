@@ -1887,4 +1887,12 @@ export default {
   "Remove worktree?": "Usunąć drzewo robocze?",
   "Remove skill?": "Usunąć umiejętność?",
   "restored": "Przywrócono",
+  "$1 running": "$1 w toku",
+  "Search tasks": "Szukaj zadań",
+  "Tasks": "Zadania",
+  "New task": "Nowe zadanie",
+  "Use the CLI default": "Użyj domyślnego modelu CLI",
+  "Non-interactive command detected": "Wykryto polecenie nieinteraktywne",
+  "Non-interactive command unverified": "Nie zweryfikowano polecenia nieinteraktywnego",
+  "Tool $1": "Narzędzie $1",
 };

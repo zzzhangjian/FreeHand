@@ -1642,4 +1642,12 @@ export default {
   "Remove worktree?": "移除工作樹？",
   "Remove skill?": "移除技能？",
   "restored": "已還原",
+  "$1 running": "執行中 $1 項",
+  "Search tasks": "搜尋任務",
+  "Tasks": "任務",
+  "New task": "新增任務",
+  "Use the CLI default": "使用 CLI 預設模型",
+  "Non-interactive command detected": "偵測到非互動指令",
+  "Non-interactive command unverified": "非互動指令尚未驗證",
+  "Tool $1": "工具 $1",
 };

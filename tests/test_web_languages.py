@@ -19,6 +19,8 @@ chrome_page = e2e.chrome_page
 
 def test_switch_languages_without_reloading_or_translating_content(client, chrome_page):
     page = chrome_page
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source':
+              "Object.defineProperty(navigator, 'languages', {value: ['en-US']})"})
     sid = wb.create(client)
     start(page, client, sid)
     page.eval("void freehandWorkbench.open('appearance')")
@@ -142,8 +144,9 @@ def test_runtime_language_change_keeps_state_and_refreshes_dynamic_labels(client
         assert page.eval("document.querySelector('#thumbs .file').title === freehandI18n.tr("
                          "'$1 · $2 characters, sent with the message', 'Settings', "
                          "(12345).toLocaleString(document.documentElement.lang))")
+        date_locale = "undefined" if language == "en" else json.dumps(language)
         assert page.eval("answer.querySelector('time').title === "
-                         "new Date(1600000000000).toLocaleString(document.documentElement.lang)")
+                         f"new Date(1600000000000).toLocaleString({date_locale})")
     assert not page.exceptions
 
 

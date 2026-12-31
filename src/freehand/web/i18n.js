@@ -1623,6 +1623,14 @@
     "Remove worktree?": "移除工作树？",
     "Remove skill?": "移除技能？",
     "restored": "已恢复",
+    "$1 running": "$1 项运行中",
+    "Search tasks": "搜索任务",
+    "Tasks": "任务",
+    "New task": "新建任务",
+    "Use the CLI default": "使用 CLI 默认模型",
+    "Non-interactive command detected": "检测到非交互命令",
+    "Non-interactive command unverified": "非交互命令未验证",
+    "Tool $1": "工具 $1",
   };
 
   // Match preformatted UI labels only. New dynamic labels should use tr(key, ...values) directly.

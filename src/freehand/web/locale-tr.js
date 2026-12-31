@@ -1872,4 +1872,12 @@ export default {
   "Remove worktree?": "Çalışma ağacı kaldırılsın mı?",
   "Remove skill?": "Beceri kaldırılsın mı?",
   "restored": "Geri yüklendi",
+  "$1 running": "$1 çalışıyor",
+  "Search tasks": "Görevleri ara",
+  "Tasks": "Görevler",
+  "New task": "Yeni görev",
+  "Use the CLI default": "CLI varsayılan modelini kullan",
+  "Non-interactive command detected": "Etkileşimsiz komut algılandı",
+  "Non-interactive command unverified": "Etkileşimsiz komut doğrulanmadı",
+  "Tool $1": "Araç $1",
 };

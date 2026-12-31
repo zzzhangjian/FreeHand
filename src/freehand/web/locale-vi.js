@@ -1866,4 +1866,12 @@ export default {
   "Remove worktree?": "Xóa cây làm việc?",
   "Remove skill?": "Xóa kỹ năng?",
   "restored": "Đã khôi phục",
+  "$1 running": "$1 đang chạy",
+  "Search tasks": "Tìm nhiệm vụ",
+  "Tasks": "Nhiệm vụ",
+  "New task": "Nhiệm vụ mới",
+  "Use the CLI default": "Dùng mô hình mặc định của CLI",
+  "Non-interactive command detected": "Đã phát hiện lệnh không tương tác",
+  "Non-interactive command unverified": "Chưa xác minh lệnh không tương tác",
+  "Tool $1": "Công cụ $1",
 };

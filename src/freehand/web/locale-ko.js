@@ -1702,4 +1702,12 @@ export default {
   "Remove worktree?": "작업 트리를 삭제할까요?",
   "Remove skill?": "스킬을 삭제할까요?",
   "restored": "복원됨",
+  "$1 running": "$1개 실행 중",
+  "Search tasks": "작업 검색",
+  "Tasks": "작업",
+  "New task": "새 작업",
+  "Use the CLI default": "CLI 기본 모델 사용",
+  "Non-interactive command detected": "비대화형 명령이 감지됨",
+  "Non-interactive command unverified": "비대화형 명령이 확인되지 않음",
+  "Tool $1": "도구 $1",
 };

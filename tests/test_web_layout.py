@@ -123,7 +123,13 @@ def test_desktop_task_from_conversation_can_be_reopened_from_its_project(client,
     assert not page.exceptions
 
 
-def test_desktop_task_selects_external_executor_and_shows_its_tools(client, chrome_page, monkeypatch, tmp_path):
+@pytest.mark.parametrize(("language", "model_placeholder", "tool_label"), [
+    ("en", "Use the CLI default", "Tool read"),
+    ("zh", "使用 CLI 默认模型", "工具 read"),
+])
+def test_desktop_task_selects_external_executor_and_shows_its_tools(
+    client, chrome_page, monkeypatch, tmp_path, language, model_placeholder, tool_label
+):
     from freehand import workflows
     from test_workflows import fake_cli
 
@@ -142,17 +148,18 @@ print(json.dumps({'type': 'agent_end', 'messages': [
     page.set_viewport(1280, 800)
     page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
     start(page, client, wb.create(client))
-    page.eval("freehandLanguage('en'); document.querySelector('.workflow-from-chat').click()")
+    page.eval(f"freehandLanguage({json.dumps(language)}); document.querySelector('.workflow-from-chat').click()")
     page.wait_for("dialog.open && Boolean(dialog.querySelector('select option[value=pi]:not(:disabled)'))")
+    assert page.eval("dialog.querySelector('input[placeholder]').placeholder") == model_placeholder
     page.eval("""const form = dialog.querySelector('form.workflow-form');
         const mode = form.querySelector('select');
         mode.value = 'pi';
         mode.dispatchEvent(new Event('change'));
-        form.querySelector('input[placeholder="Use the CLI default"]').value = 'fixture/model';
+        form.querySelector('input[placeholder]').value = 'fixture/model';
         form.querySelector('textarea').value = 'Review the project';
         form.requestSubmit();""")
     page.wait_for("document.querySelector('.workflow-output')?.textContent === 'Reviewed by Pi'")
-    assert page.eval("document.querySelector('.workflow-tool').textContent.includes('read')")
+    assert page.eval("document.querySelector('.workflow-tool').textContent") == tool_label
     assert page.eval("document.querySelector('.workflow-panel [role=status]').textContent.includes('Pi · actual-fixture')")
     assert not page.exceptions
 

@@ -1880,4 +1880,12 @@ export default {
   "Remove worktree?": "Удалить рабочее дерево?",
   "Remove skill?": "Удалить навык?",
   "restored": "Восстановлено",
+  "$1 running": "$1 в работе",
+  "Search tasks": "Поиск задач",
+  "Tasks": "Задачи",
+  "New task": "Новая задача",
+  "Use the CLI default": "Использовать модель CLI по умолчанию",
+  "Non-interactive command detected": "Обнаружена неинтерактивная команда",
+  "Non-interactive command unverified": "Неинтерактивная команда не проверена",
+  "Tool $1": "Инструмент $1",
 };
