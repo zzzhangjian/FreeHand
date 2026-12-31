@@ -21,6 +21,7 @@ from freehand.workflow_executors import (CLI_VERSION, CommandTask, EXTERNAL, Fre
                                         freehand_available, opencode_environment, opencode_version_supported)
 from freehand.workbench import WorkbenchError, read_git
 from freehand.workflow_approval import audit, initial_decision, workflow_scope
+from freehand.workflow_budget import limits_for
 from freehand.workflow_delivery import Delivery, base_commit
 from freehand.workflow_review import PlanRun
 
@@ -378,11 +379,13 @@ class Tasks:
                 data["inherited"] = [key for key in roles if key not in overrides]
                 data["bindings"] = {**dict.fromkeys(["lead", *roles], lead),
                                     **{key: node_binding(value) for key, value in overrides.items()}}
+            if "limits" in body:
+                data["limits"] = limits_for(plan, body["limits"])
             data["workflow"] = plan
             data["approval"] = body.get("approval", "ask")
             if data["approval"] not in ("ask", "auto", "full"):
                 raise TaskError("Choose an approval level.")
-        elif {"approval", "bindings", "coordinate"} & body.keys():
+        elif {"approval", "bindings", "coordinate", "limits"} & body.keys():
             raise TaskError("Approval levels require a supported workflow.", 409)
         saved, project = json.dumps(data, sort_keys=True), str(cwd) if cwd else ""
         with self.lock:
@@ -507,7 +510,8 @@ class Tasks:
                 return FreehandTask(workdir, config)
             return self.direct_model(f"{tid}-{key}-{attempt}", config)
 
-        return PlanRun(data["workflow"], create, coordinated="bindings" in data, delivery=delivery)
+        return PlanRun(data["workflow"], create, coordinated="bindings" in data, delivery=delivery,
+                       limits=data.get("limits"))
 
     def executor(self, tid: str, executor: str, connection: str | None, model: str | None, cwd: Path | None):
         if executor == "demo":
@@ -576,8 +580,13 @@ class Tasks:
             with self.connect() as db:
                 self.event(db, tid, "node", {"node": node_id, "status": state, "result": result})
 
+        def on_call(key, parent, phase):
+            with self.connect() as db:
+                self.event(db, tid, "call", {"node": key, "parent": parent, "phase": phase})
+
         status, result = "completed", {}
-        timer = threading.Timer(TOOL_TIMEOUT, runner.cancel) if runner else None
+        seconds = data.get("limits", {}).get("seconds", TOOL_TIMEOUT)
+        timer = threading.Timer(seconds, runner.cancel) if runner else None
         try:
             if stopped.is_set():
                 raise Cancelled()
@@ -587,7 +596,7 @@ class Tasks:
                 if data.get("materials"):
                     prompt += MATERIAL_SEPARATOR + data["materials"]
                 if isinstance(runner, PlanRun):
-                    result = runner.run_task(prompt, emit, progress, tool)
+                    result = runner.run_task(prompt, emit, progress, tool, on_call)
                 else:
                     result = runner.run_task(prompt, emit, tool)
                 if result.get("error"):

@@ -1210,6 +1210,7 @@ def test_desktop_task_runs_other_templates(client, chrome_page, template, depth,
         page.wait_for("document.querySelector('.workflow-view .workflow-output')?.textContent === 'final result'")
         assert page.eval("document.querySelectorAll('.workflow-view [data-node]').length") == count
         assert page.eval("document.querySelector('.workflow-progress').value") == count
+        assert f"{len(steps)} / 16" in page.eval("document.querySelector('.workflow-approval').textContent")
         page.eval("document.querySelector('.workflow-navigation button').click()")
         page.wait_for(f"document.querySelectorAll('.workflow-view [data-node][open]').length === {count}")
         page.wait_for("document.querySelector('.workflow-navigation button').ariaExpanded === 'true'")

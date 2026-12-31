@@ -274,6 +274,11 @@
       .filter(Boolean).join(" · ");
   }
 
+  const limits = {
+    calls: ["Executor calls", 16], parallel: ["Concurrency", 2], seconds: ["Timeout (seconds)", 180],
+    revisions: ["Revisions", 1], depth: ["Maximum depth", 3], nodes: ["Node limit", 8],
+  };
+
   function workflowRoutes(plan, capability, initial, field) {
     const profiles = capability.connections.filter((item) => item.supported);
     const container = el("section", "workflow-review-nodes");
@@ -366,7 +371,18 @@
       };
       const routes = workflowRoutes(plan, capability, initial, field);
       const payload = () => ({ ...reference, goal: goal.value, materials: materials.value });
-      const workflowOptions = routes.read;
+      const budget = el("details", "workflow-template");
+      budget.append(el("summary", "", tr("Run limits")));
+      const inputs = {};
+      for (const [key, [label, maximum]] of Object.entries(limits)) {
+        const control = el("input");
+        Object.assign(control, { type: "number", name: key, min: key === "revisions" ? 0 : 1,
+          max: maximum, value: initial.limits?.[key] ?? maximum });
+        budget.append(field(tr(label), control));
+        inputs[key] = control;
+      }
+      const workflowOptions = () => ({ ...routes.read(),
+        limits: Object.fromEntries(Object.entries(inputs).map(([key, control]) => [key, control.valueAsNumber])) });
       const remember = () => keep(key, { ...initial, ...payload(), ...workflowOptions() });
       const actions = el("div", "workflow-actions");
       const save = el("button", "btn ink", "Save draft"), error = el("p", "workflow-error");
@@ -383,6 +399,11 @@
         for (const [value, label] of Object.entries(levels)) level.append(new Option(tr(label), value));
         const review = plan.id === "code-review";
         const run = button(review ? tr("Run review") : tr("Run workflow"), async () => {
+          if (!form.checkValidity()) {
+            budget.open = true;
+            form.reportValidity();
+            return;
+          }
           for (const control of actions.querySelectorAll("button")) control.disabled = true;
           diff.disabled = true;
           error.textContent = "";
@@ -422,7 +443,7 @@
           remember();
         });
         if (review) form.append(diff);
-        form.append(routes.container, field(tr("Approval level"), level));
+        form.append(routes.container, budget, field(tr("Approval level"), level));
         actions.prepend(run);
       }
       form.append(templateNodes(plan), error, actions);
@@ -612,7 +633,8 @@
     const approval = el("section", "workflow-approval workflow-template");
     approval.hidden = true;
     const nodes = el("section", "workflow-review-nodes");
-    const nodeRows = new Map();
+    const nodeRows = new Map(), spending = el("p", "muted raw");
+    let used = 0;
     const meter = el("progress", "workflow-progress"), count = el("span", "muted raw");
     const jump = el("select", "workflow-jump");
     jump.setAttribute("aria-label", tr("Review nodes"));
@@ -655,6 +677,10 @@
           el("p", "raw", task.bindings ? tr(levels[task.approval])
             : [tr(levels[task.approval]), task.connection, task.model].join(" · ")),
           el("p", "muted", workflowScope(plan, task.bindings)), templateNodes(plan, task.bindings));
+        if (task.limits) {
+          approval.append(el("p", "muted raw", Object.entries(limits).map(([key, [label]]) =>
+            tr(label) + " " + task.limits[key]).join(" · ")), spending);
+        }
         if (evt.base) approval.append(el("code", "raw", "HEAD · " + evt.base));
       }
       const date = new Date(evt.time * 1000).toLocaleString();
@@ -678,7 +704,8 @@
             const overrides = Object.fromEntries(Object.entries(bindings || {})
               .filter(([key]) => key !== "lead" && !task.inherited?.includes(key)));
             await templateDraft(task.project, task.source, templateRef(plan), "",
-              { goal, materials, executor, connection, model, template: plan.id, bindings: overrides });
+              { goal, materials, executor, connection, model, template: plan.id, bindings: overrides,
+                limits: task.limits });
           }
         } catch (failure) {
           error.textContent = failure.message;
@@ -737,6 +764,16 @@
         if (evt.seq <= after) continue;
         after = evt.seq;
         if (evt.kind === "approval") approvalCard(task, evt);
+        if (evt.kind === "call" && task.limits) {
+          const row = nodeRows.get(evt.node);
+          if (!row.calls) {
+            row.calls = el("p", "muted raw");
+            row.details.insertBefore(row.calls, row.content);
+            row.used = 0;
+          }
+          row.calls.textContent = tr("Executor calls") + " · " + (++row.used);
+          used++;
+        }
         if (evt.kind === "text") text += evt.text;
         if (evt.kind === "tool") {
           toolStatus.hidden = false;
@@ -794,6 +831,10 @@
         meter.value = done;
         count.textContent = done + " / " + nodeRows.size;
         meter.setAttribute("aria-label", tr("Done") + " " + count.textContent);
+      }
+      if (task.limits) {
+        const cost = task.result.cost_usd == null ? tr("Cost unknown") : "$" + task.result.cost_usd;
+        spending.textContent = tr("Executor calls") + " " + used + " / " + task.limits.calls + " · " + cost;
       }
       out.textContent = task.result.output ?? text;
       if (task.result.error) usage.textContent = task.result.error;

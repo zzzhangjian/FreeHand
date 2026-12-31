@@ -182,3 +182,62 @@ def test_modified_candidate_is_rejected_before_review(client, tmp_path):
     path.write_text("changed outside workflow\n")
     with pytest.raises(TaskError, match="workspace changed"):
         delivery.workspace("review")
+
+
+def test_atomic_parent_budget():
+    from concurrent.futures import ThreadPoolExecutor
+    from freehand.workflow_budget import CallBudget
+    from freehand.workflow_executors import TaskError
+
+    budget = CallBudget(5)
+    barrier = threading.Barrier(2)
+
+    def reserve(parent):
+        barrier.wait(timeout=3)
+        try:
+            budget.reserve(parent, 4)
+            return parent
+        except TaskError:
+            return None
+
+    with ThreadPoolExecutor(2) as pool:
+        winners = list(filter(None, pool.map(reserve, ("first", "second"))))
+    assert len(winners) == 1
+    budget.settle(winners[0], 4, started=False)
+    budget.reserve("build", 5)
+    budget.settle("build", 5, started=True)
+    with pytest.raises(TaskError):
+        budget.reserve("lead")
+
+
+def test_limits_stop_before_overrun_even_with_full_access(client):
+    fake = FakeResponses([[say('{"first":"research","second":"compare"}')], [say("one")], [say("two")]])
+    try:
+        task = start(client, fake, "task-division", approval="full", limits={"calls": 3, "parallel": 1})
+        task = finish(client, task)
+        assert task["status"] == "failed" and "call limit" in task["result"]["error"]
+        assert len(fake.requests) == 3
+        assert [e["node"] for e in task["events"] if e["kind"] == "call"] == ["lead", "first", "second"]
+    finally:
+        fake.close()
+
+
+@pytest.mark.parametrize("limits", [{"nodes": 2}, {"depth": 1}, {"seconds": 0}, {"parallel": True}, {"usd": 1}])
+def test_invalid_limits_do_not_create_task(client, limits):
+    body = goal(template="task-division", version=1, executor="model", connection="current", model="lead",
+                limits=limits)
+    assert client.request("/api/tasks", body)[0] in (400, 409)
+    assert not client.request("/api/tasks?all=1")[1]["items"]
+
+
+def test_disabled_revisions_preserve_failed_check(client):
+    steps = ['{"draft":"write","review":"check","revise":"edit","verify":"verify"}',
+             "draft", "comments", "edited", FAIL, ACCEPT]
+    fake = FakeResponses([[say(s)] for s in steps])
+    try:
+        task = start(client, fake, "draft-review", approval="full", limits={"revisions": 0})
+        result = finish(client, task)
+        assert result["status"] == "failed" and "fix the edge case" in result["result"]["error"]
+        assert len(fake.requests) == len(steps)
+    finally:
+        fake.close()
