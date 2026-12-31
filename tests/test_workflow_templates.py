@@ -18,7 +18,7 @@ def test_templates_bind_inputs_without_creating_a_task(client):
     status, data = client.request("/api/workflow-templates")
     assert status == 200
     templates = data["templates"]
-    assert len(templates) == 4
+    assert len(templates) == 8
     for template in templates:
         body = {"template": template["id"], "version": template["version"],
                 "goal": "Review the sample", "materials": "Selected excerpt", "nodes": []}

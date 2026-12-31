@@ -356,6 +356,8 @@ class Tasks:
                 raise TaskError("Provide a patch or review materials.")
             plan = workflow_templates.bind(body)
             plan.pop("inputs")
+            if plan["id"] == "batch" and not 2 <= sum(bool(x.strip()) for x in materials.splitlines()) <= 100:
+                raise TaskError("Enter 2–100 nonempty lines in Materials.")
         elif body.get("template") is not None:
             raise TaskError("Choose a supported workflow executor.", 409)
         depth = plan["max_depth"] if plan else 1
@@ -444,7 +446,18 @@ class Tasks:
             entry = self.running.get(tid)
             if not entry or entry[0].is_set() or not isinstance(entry[1], PlanRun):
                 raise TaskError("No pending plan.", 409)
-            entry[1].routing.approve(body)
+            runner = entry[1]
+        if "instruction" in body:
+            return runner.routing.propose(body, runner.propose)
+        runner.routing.approve(body)
+        return {"ok": True}
+
+    def permissions(self, tid, body):
+        with self.lock:
+            entry = self.running.get(tid)
+            if not entry or entry[0].is_set() or not isinstance(entry[1], PlanRun):
+                raise TaskError("Workflow not running.", 409)
+            entry[1].routing.permissions.change(body)
         return {"ok": True}
 
     def decide(self, tid, body):
@@ -504,7 +517,7 @@ class Tasks:
         if "bindings" not in data:
             return self.model_config(data["connection"], data["model"], cwd)
         resolved = {}
-        if data["workflow"]["id"] == "feature-delivery":
+        if data["workflow"]["id"] in ("feature-delivery", "bug-fix"):
             resolved["base"] = base_commit(cwd)
         for key, route in data["bindings"].items():
             name = route["executor"]
@@ -518,7 +531,7 @@ class Tasks:
 
     def plan_runner(self, tid, data, cfg, cwd):
         delivery = None
-        if data["workflow"]["id"] == "feature-delivery":
+        if data["workflow"]["id"] in ("feature-delivery", "bug-fix"):
             delivery = Delivery(cwd, self.path.parent / "task-runs" / tid / "delivery", cfg["base"])
 
         def log(change):

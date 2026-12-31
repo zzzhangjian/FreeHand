@@ -1929,6 +1929,11 @@ export default {
   "Delegate to": "Devret",
   "Reassign on failure": "Başarısızlıkta yeniden ata",
   "Allow one subtask": "Bir alt göreve izin ver",
+  "Run permissions": "Çalıştırma izinleri",
+  "Changes apply to future calls. Manual mode asks before each call.":
+    "Değişiklikler sonraki çağrılar için geçerlidir. Manuel mod her çağrıdan önce onay ister.",
+  "Describe a plan change": "Plan değişikliğini açıklayın",
+  "Generate proposal": "Öneri oluştur",
   "Run workflow": "İş akışını çalıştır",
   "Model connection": "Model bağlantısı",
   "$1 levels · $2 nodes": "$1 seviye · $2 düğüm",

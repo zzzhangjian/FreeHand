@@ -53,6 +53,9 @@ class Routing:
         self.policy = data.get("routing", {})
         self.routes = {key: key for key in ROLES}
         self.lock, self.ready = Lock(), Event()
+        self.permissions = Permissions(data, log)
+        self.version = 1
+        self.editing = False
         self.pending = False
         self.retried = set()
 
@@ -66,35 +69,126 @@ class Routing:
         if hasattr(self, "accepted"):
             focus.update(self.accepted["focus"])
 
+    def propose(self, body, generate):
+        with self.lock:
+            if not self.pending or self.ready.is_set() or self.editing:
+                raise TaskError("Plan version no longer pending.", 409)
+            text = body.get("instruction")
+            if not isinstance(text, str) or not 0 < len(text.strip()) <= 2000:
+                raise TaskError("Enter a change of up to 2000 characters.")
+            draft = {k: v for k, v in body.items() if k != "instruction"}
+            self.validate(draft)
+            self.editing = True
+        try:
+            proposal = generate(text, draft)
+            with self.lock:
+                if self.ready.is_set() or not isinstance(proposal, dict):
+                    raise TaskError("No valid proposal returned.", 409)
+                updated = {**proposal, "version": self.version}
+                self.validate(updated)
+                updated["version"] += 1
+                self.log({**updated, "instruction": text, "proposal": True})
+                self.version += 1
+                return updated
+        finally:
+            with self.lock:
+                self.editing = False
+
     def approve(self, body):
         with self.lock:
             if not self.pending or self.ready.is_set():
                 if getattr(self, "accepted", None) == body:
                     return
                 raise TaskError("Plan version no longer pending.", 409)
-            if set(body) != {"version", "focus", "routes"} or type(body["version"]) is not int or body["version"] != 1:
-                raise TaskError("Invalid plan revision.", 409)
-            focus, routes = body["focus"], body["routes"]
-            if any(not isinstance(v, dict) or set(v) != set(ROLES) for v in (focus, routes)):
-                raise TaskError("Both contributors are required.")
-            if any(not isinstance(v, str) or not 0 < len(v.strip()) <= 1000 for v in focus.values()):
-                raise TaskError("Enter an assignment of up to 1000 characters.")
-            if any(not isinstance(v, str) for v in routes.values()):
-                raise TaskError("Invalid route.")
-            validate_routes(self.data, self.policy, routes)
-            self.log({**body, "version": 2, "actor": "user"})
+            if self.editing:
+                raise TaskError("Plan modification in progress.", 409)
+            self.validate(body)
+            self.log({**body, "version": self.version + 1, "actor": "user"})
             self.accepted = body
-            self.routes.update(routes)
+            self.routes.update(body["routes"])
             self.ready.set()
+
+    def validate(self, body):
+        if (set(body) != {"version", "focus", "routes"} or type(body["version"]) is not int
+                or body["version"] != self.version):
+            raise TaskError("Invalid plan revision.", 409)
+        focus, routes = body["focus"], body["routes"]
+        if any(not isinstance(v, dict) or set(v) != set(ROLES) for v in (focus, routes)):
+            raise TaskError("Both contributors are required.")
+        if any(not isinstance(v, str) or not 0 < len(v.strip()) <= 1000 for v in focus.values()):
+            raise TaskError("Enter an assignment of up to 1000 characters.")
+        if any(not isinstance(v, str) for v in routes.values()):
+            raise TaskError("Invalid route.")
+        validate_routes(self.data, self.policy, routes)
 
     def child(self, parent):
         return self.policy.get("children", {}).get(parent, self.routes[parent])
 
     def reassign(self, role):
         target = self.policy.get("fallback", {}).get(role)
-        if not target or role in self.retried:
+        if not target or role in self.retried or not self.permissions.fallback:
             return False
         self.log({"role": role, "from": self.routes[role], "to": target, "actor": "fallback"})
         self.routes[role] = target
         self.retried.add(role)
         return True
+
+
+class Permissions:
+    """A change applies to new dispatches. It cannot broaden the originally approved scope."""
+
+    def __init__(self, data, log):
+        self.data, self.log = data, log
+        self.lock = Lock()
+        self.version = 0
+        self.level = data["approval"]
+        self.delegation = self.fallback = True
+        self.waiters = {}
+        self.serial = 0
+
+    def change(self, body):
+        with self.lock:
+            if type(body.get("version")) is not int or body["version"] != self.version:
+                raise TaskError("Stale permissions.", 409)
+            if set(body) == {"version", "allow"}:
+                key = body["allow"]
+                if type(key) is not int or key not in self.waiters:
+                    raise TaskError("This request is no longer pending.", 409)
+                self.log({**body, "actor": "allow"})
+                self.waiters.pop(key).set()
+                return
+            levels = ("ask", "auto", "full")
+            if (set(body) != {"version", "level", "delegation", "fallback"} or body["level"] not in levels
+                    or any(type(body[k]) is not bool for k in ("fallback", "delegation"))
+                    or levels.index(body["level"]) > levels.index(self.data["approval"])):
+                raise TaskError("Cannot exceed the initial approval.", 409)
+            self.log({**body, "version": self.version + 1, "actor": "permissions"})
+            self.version += 1
+            self.level, self.delegation, self.fallback = body["level"], body["delegation"], body["fallback"]
+            self.wake()
+
+    def wake(self):
+        for event in self.waiters.values():
+            event.set()
+        self.waiters.clear()
+
+    def authorize(self, key, route, phase, delegated, reassigned, cancelled):
+        approved = None
+        while True:
+            with self.lock:
+                if cancelled.is_set():
+                    return
+                if (delegated and not self.delegation) or (reassigned and not self.fallback):
+                    raise TaskError("Permission revoked for this workflow step.", 409)
+                if not self.version or self.level == "full" or approved == self.version:
+                    return
+                binding = self.data.get("bindings", {}).get(route, self.data)
+                if self.level == "auto" and binding["executor"] == "model" and not (delegated or reassigned):
+                    return
+                self.serial += 1
+                event = Event()
+                self.waiters[self.serial] = event
+                approved = self.version
+                self.log({"actor": "request", "version": self.version, "request": self.serial,
+                          "node": key, "route": route, "phase": phase})
+            event.wait()

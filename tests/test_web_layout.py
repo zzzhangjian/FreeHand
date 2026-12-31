@@ -366,7 +366,7 @@ def test_desktop_task_template_favorites_and_apply_preserve_draft(client, chrome
         dialog.close();
         void openSettings('workflows');
     })()""")
-    page.wait_for("document.querySelectorAll('.workflow-template').length === 4")
+    page.wait_for("document.querySelectorAll('.workflow-template').length === 8")
     page.eval("""(() => {
         const select = (id) => document.querySelector('.workflow-template[data-template="' + id + '"]');
         for (const id of ['code-review', 'feature-delivery']) select(id).querySelector('button:nth-child(2)').click();
@@ -1184,7 +1184,8 @@ def test_desktop_task_runs_other_templates(client, chrome_page, template, depth,
         repo(client)
         steps = [PLAN, "spec", BUILD, PATCH, PASS, "tested", PASS, ACCEPT]
     elif template == "task-division":
-        steps = ['{"first":"research","second":"compare"}', DELEGATE, "two", "child output", "one", ACCEPT]
+        proposal = '{"focus":{"first":"updated focus","second":"compare"},"routes":{"first":"first","second":"second"}}'
+        steps = ['{"first":"research","second":"compare"}', proposal, DELEGATE, "two", "child output", "one", ACCEPT]
     else:
         steps = ['{"draft":"write","review":"critique","revise":"correct","verify":"check"}',
                  "initial draft", "checklist", "revision", PASS, ACCEPT]
@@ -1216,13 +1217,17 @@ def test_desktop_task_runs_other_templates(client, chrome_page, template, depth,
         if template == "task-division":
             page.wait_for("Boolean(document.querySelector('.workflow-revision textarea'))")
             assert page.eval("document.querySelector('.workflow-revision select').disabled")
+            assert page.eval("document.querySelector('.workflow-permissions select').value") == "ask"
             assert len(fake.requests) == 1
-            page.eval("document.querySelector('.workflow-revision textarea').value = 'updated focus'")
+            page.eval("document.querySelector('.workflow-revision input').value = 'change first focus'")
             page.eval("document.querySelector('.workflow-revision button').click()")
+            page.wait_for("document.querySelector('.workflow-revision textarea')?.value === 'updated focus'")
+            assert len(fake.requests) == 2
+            page.eval("document.querySelector('.workflow-revision button[type=submit]').click()")
         page.wait_for("document.querySelector('.workflow-view .workflow-output')?.textContent === 'final result'")
         assert page.eval("document.querySelectorAll('.workflow-view [data-node]').length") == count
         if template == "task-division":
-            assert "updated focus" in str(fake.requests[1]["input"])
+            assert "updated focus" in str(fake.requests[2]["input"])
             child = "document.querySelector('.workflow-view [data-node=first-child]')"
             assert page.eval(child + ".dataset.depth") == "3"
             assert "independent calculation" in page.eval(child + ".textContent")

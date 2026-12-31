@@ -257,7 +257,7 @@
   const workflowScope = (plan, bindings) => {
     if (!bindings) return tr(scopeText);
     const parts = [tr("The lead plans, evaluates and can request one revision.")];
-    if (plan.id === "feature-delivery") {
+    if (["feature-delivery", "bug-fix"].includes(plan.id)) {
       parts.push(tr("Patches use isolated copies of Git HEAD. Local edits are excluded. No automatic merge."));
       if ((bindings.test || bindings.lead).executor === "model") {
         parts.push(tr("Model-only verification is static. Project tests will not run."));
@@ -804,7 +804,68 @@
         button(tr("Edit"), () => decide("edit")), button(tr("Reject"), () => decide("reject")));
       approval.append(controls, error);
     }
+    const permissions = el("details", "workflow-template workflow-permissions");
+    const policy = el("select"), delegation = el("input"), fallback = el("input");
+    const requests = el("div", "workflow-panel"), policyError = el("p", "workflow-error");
+    let policyVersion = 0;
+    const savePolicy = button(tr("Save"), async () => {
+      savePolicy.disabled = true;
+      try {
+        await api(`/api/tasks/${id}/permissions`, { version: policyVersion, level: policy.value,
+          delegation: delegation.checked, fallback: fallback.checked });
+      } catch (err) { policyError.textContent = err.message; savePolicy.disabled = false; }
+    });
+    function showPolicy(task) {
+      const controls = el("div", "workflow-form");
+      permissions.append(el("summary", "", tr("Run permissions")), controls);
+      for (const [key, value] of Object.entries(levels)) {
+        policy.append(new Option(tr(value), key));
+        if (key === task.approval) break;
+      }
+      policy.value = task.approval;
+      policy.setAttribute("aria-label", tr("Approval level"));
+      const hint = tr("Changes apply to future calls. Manual mode asks before each call.");
+      controls.append(policy, el("p", "muted", hint));
+      for (const [control, label, visible] of [[delegation, "Allow one subtask", task.delegates?.length],
+        [fallback, routingLabels.fallback, Object.keys(task.routing?.fallback || {}).length]]) {
+        control.type = "checkbox";
+        control.checked = true;
+        const wrap = el("label", "workflow-delegate", tr(label));
+        wrap.append(control);
+        if (visible) controls.append(wrap);
+      }
+      controls.append(savePolicy, policyError);
+      approval.after(permissions, requests);
+    }
+    function permissionEvent(task, evt) {
+      if (evt.actor === "permissions") {
+        policyVersion = evt.version;
+        policy.value = evt.level;
+        delegation.checked = evt.delegation;
+        fallback.checked = evt.fallback;
+        savePolicy.disabled = false;
+        policyError.textContent = "";
+        requests.replaceChildren();
+        approval.append(el("p", "raw", [tr("Run permissions"), "v" + evt.version, tr(levels[evt.level]),
+          !evt.delegation && "− " + tr("Allow one subtask"), !evt.fallback && "− " + tr(routingLabels.fallback)]
+          .filter(Boolean).join(" · ")));
+      } else if (evt.actor === "allow") {
+        requests.querySelector('[data-request="' + evt.allow + '"]')?.remove();
+      } else if (task.status === "running") {
+        const row = el("div", "workflow-actions");
+        row.dataset.request = evt.request;
+        const allow = button(tr("Approve"), async () => {
+          allow.disabled = true;
+          try { await api(`/api/tasks/${id}/permissions`, { version: evt.version, allow: evt.request }); }
+          catch (err) { toast(err.message); allow.disabled = false; }
+        });
+        row.append(el("span", "raw", [nodeRows.get(evt.node)?.role, evt.phase,
+          routeLabel(task.bindings?.[evt.route] || task)].join(" · ")), allow);
+        requests.append(row);
+      }
+    }
     function planChange(task, evt) {
+      if (["permissions", "allow", "request"].includes(evt.actor)) return permissionEvent(task, evt);
       const roles = task.workflow.nodes.filter(node => node.parent);
       const name = key => localized(task.workflow.nodes.find(n => n.id === key), "role");
       if (evt.actor === "fallback") {
@@ -819,6 +880,7 @@
         history.append(el("p", "raw", name(key) + " · " + routeLabel(task.bindings[evt.routes[key]])),
           el("p", "workflow-goal raw", evt.focus[key]));
       }
+      if (evt.instruction) history.append(el("p", "workflow-goal raw", evt.instruction));
       approval.append(history);
       if (evt.actor || task.status !== "running") return;
       const form = el("form", "workflow-form workflow-revision"), controls = {};
@@ -840,7 +902,11 @@
       }
       const submit = el("button", "btn ink", tr("Approve")), error = el("p", "workflow-error");
       submit.type = "submit";
-      form.append(error, submit);
+      const instruction = el("input");
+      instruction.maxLength = 2000;
+      instruction.placeholder = tr("Describe a plan change");
+      const propose = button(tr("Generate proposal"), () => form.requestSubmit());
+      form.append(instruction, propose, error, submit);
       form.onsubmit = async event => {
         event.preventDefault();
         const focus = {}, routes = {};
@@ -848,9 +914,10 @@
           focus[key] = control.text.value;
           routes[key] = control.route.value;
         }
-        submit.disabled = true;
-        try { await api(`/api/tasks/${id}/revision`, { version: evt.version, focus, routes }); }
-        catch (failure) { error.textContent = failure.message; submit.disabled = false; }
+        const change = event.submitter === submit ? {} : { instruction: instruction.value };
+        submit.disabled = propose.disabled = true;
+        try { await api(`/api/tasks/${id}/revision`, { version: evt.version, focus, routes, ...change }); }
+        catch (failure) { error.textContent = failure.message; submit.disabled = propose.disabled = false; }
       };
       approval.append(form);
     }
@@ -864,6 +931,7 @@
       goal.textContent = task.goal;
       materials.hidden = !task.materials;
       materialText.textContent = task.materials || "";
+      if (task.workflow && task.status === "running" && !permissions.isConnected) showPolicy(task);
       if (task.workflow && !nodeRows.size) {
         nodes.append(el("h2", "", tr("$1 levels · $2 nodes", task.depth, task.workflow.nodes.length)));
         const toolbar = el("div", "workflow-actions workflow-navigation");
@@ -943,7 +1011,8 @@
           const decision = result.decision;
           let report = evt.status === "waiting" ? null : result.output;
           if (decision?.revise) {
-            report = [tr("Review feedback"), nodeRows.get(decision.revise)?.role, decision.feedback].join(" · ");
+            const names = [decision.revise].flat().map(key => nodeRows.get(key)?.role).join(", ");
+            report = [tr("Review feedback"), names, decision.feedback].join(" · ");
           } else if (decision) {
             report = Object.entries(decision).map(([key, value]) => nodeRows.get(key)?.role + " · " + value)
               .join("\n");
@@ -1002,7 +1071,11 @@
         panel.querySelector(".workflow-limit")?.remove();
         panel.append(el("p", "workflow-limit muted", "The answer reached an output limit."));
       }
-      if (task.status !== "running") approval.querySelector(".workflow-revision")?.remove();
+      if (task.status !== "running") {
+        approval.querySelector(".workflow-revision")?.remove();
+        permissions.remove();
+        requests.remove();
+      }
       stop.hidden = !active(task.status);
       stop.disabled = task.status === "stopping";
       if (task.source && !panel.querySelector(".workflow-source")) panel.append(button("Open source conversation",

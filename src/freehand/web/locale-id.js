@@ -1945,6 +1945,11 @@ export default {
   "Delegate to": "Delegasikan ke",
   "Reassign on failure": "Alihkan jika gagal",
   "Allow one subtask": "Izinkan satu subtugas",
+  "Run permissions": "Izin eksekusi",
+  "Changes apply to future calls. Manual mode asks before each call.":
+    "Perubahan berlaku untuk panggilan berikutnya. Mode manual meminta izin sebelum setiap panggilan.",
+  "Describe a plan change": "Jelaskan perubahan rencana",
+  "Generate proposal": "Buat usulan",
   "Run workflow": "Jalankan alur kerja",
   "Model connection": "Koneksi model",
   "$1 levels · $2 nodes": "$1 tingkat · $2 simpul",

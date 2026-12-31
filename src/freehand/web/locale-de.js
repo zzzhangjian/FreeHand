@@ -1975,6 +1975,11 @@ export default {
   "Delegate to": "Delegieren an",
   "Reassign on failure": "Bei Fehler neu zuweisen",
   "Allow one subtask": "Eine Unteraufgabe erlauben",
+  "Run permissions": "Ausführungsrechte",
+  "Changes apply to future calls. Manual mode asks before each call.":
+    "Änderungen gelten für künftige Aufrufe. Im manuellen Modus wird vor jedem Aufruf gefragt.",
+  "Describe a plan change": "Planänderung beschreiben",
+  "Generate proposal": "Vorschlag erstellen",
   "Run workflow": "Workflow starten",
   "Model connection": "Modellverbindung",
   "$1 levels · $2 nodes": "$1 Ebenen · $2 Knoten",

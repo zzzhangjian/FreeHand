@@ -1938,6 +1938,11 @@ export default {
   "Delegate to": "Делегировать",
   "Reassign on failure": "Передать при сбое",
   "Allow one subtask": "Разрешить одну подзадачу",
+  "Run permissions": "Разрешения запуска",
+  "Changes apply to future calls. Manual mode asks before each call.":
+    "Изменения касаются будущих вызовов. В ручном режиме каждый вызов требует подтверждения.",
+  "Describe a plan change": "Опишите изменение плана",
+  "Generate proposal": "Создать предложение",
   "Run workflow": "Запустить процесс",
   "Model connection": "Подключение модели",
   "$1 levels · $2 nodes": "Уровней: $1 · Узлов: $2",

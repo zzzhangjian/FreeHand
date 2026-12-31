@@ -1924,6 +1924,11 @@ export default {
   "Delegate to": "Ủy quyền cho",
   "Reassign on failure": "Giao lại khi thất bại",
   "Allow one subtask": "Cho phép một tác vụ con",
+  "Run permissions": "Quyền thực thi",
+  "Changes apply to future calls. Manual mode asks before each call.":
+    "Thay đổi áp dụng cho các lần gọi tiếp theo. Chế độ thủ công yêu cầu xác nhận trước mỗi lần gọi.",
+  "Describe a plan change": "Mô tả thay đổi kế hoạch",
+  "Generate proposal": "Tạo đề xuất",
   "Run workflow": "Chạy quy trình",
   "Model connection": "Kết nối mô hình",
   "$1 levels · $2 nodes": "$1 cấp · $2 nút",

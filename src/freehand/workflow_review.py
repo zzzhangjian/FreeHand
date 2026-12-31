@@ -23,9 +23,36 @@ PLAN = ('Assign a specific review focus to each required reviewer. Return only a
 VERDICT = ('\nEvaluate the results against the assigned objectives. Return only a JSON object '
            '{"accept":"final answer text"}.')
 CHECK = (' Return only JSON {"passed":true,"report":"evidence"} or {"passed":false,"report":"unresolved issues"}.')
-CHECK_NODES = {("draft-review", "verify"), ("feature-delivery", "review"), ("feature-delivery", "test")}
+CHECK_NODES = {("bug-fix", "test"), ("research", "verify"),
+               ("draft-review", "verify"), ("feature-delivery", "review"), ("feature-delivery", "test")}
 INSTRUCTIONS = {
     "code-review": REVIEW_INSTRUCTIONS,
+    "bug-fix": {
+        "lead": "Summarize reproduction, competing explanations, root cause, patch and before/after evidence.",
+        "reproduce": "Specify a reproducible failing case and observed versus expected outcomes. Mark untested claims.",
+        "cause": "Identify the most likely cause and cite the evidence that would falsify it.",
+        "alternative": "Independently test a competing explanation using the same case.",
+        "implement": "Return only a minimal unified git diff starting with diff --git. Do not edit files directly.",
+        "test": "Repeat the original case after the patch. Report before/after evidence. Never invent test runs.",
+    },
+    "research": {
+        "lead": "Cite sources for each conclusion. Mark conflicts and gaps.",
+        "topic_a": "Research your assigned subtopic. Provide traceable sources and limitations.",
+        "topic_b": "Research your independent subtopic. Provide traceable sources and limitations.",
+        "verify": "Cross-check claims against sources. Flag conflicts, unsupported findings and gaps.",
+    },
+    "debate": {
+        "lead": "Compare both plans in a table. Recommend one with reasons, dissent and applicability conditions.",
+        "a": "Propose an independent solution including costs, assumptions and risks.",
+        "b": "Propose an alternative solution including costs, assumptions and risks.",
+        "challenge_a": "Challenge proposal A from the perspective of B and identify counterexamples.",
+        "challenge_b": "Challenge proposal B from the perspective of A and identify counterexamples.",
+    },
+    "batch": {
+        "lead": "Summarize processing results. A verified ordered list will be appended automatically.",
+        "odd": "Process each supplied item.",
+        "even": "Process each supplied item.",
+    },
     "task-division": {
         "first": "Complete your assigned work independently. Provide results, supporting evidence and limitations.",
         "second": "Complete your assigned work independently. Provide results, supporting evidence and limitations.",
@@ -49,7 +76,9 @@ INSTRUCTIONS = {
         "lead": "Report the changes, actual test evidence, review outcome and residual risks. No merge has occurred.",
     },
 }
-TARGETS = {"code-review": ("correctness", "coverage"), "task-division": ("first", "second"),
+TARGETS = {"bug-fix": ("implement",), "research": ("topic_a", "topic_b"),
+           "debate": ("a", "b"), "batch": ("odd", "even"),
+           "code-review": ("correctness", "coverage"), "task-division": ("first", "second"),
            "draft-review": ("revise",), "feature-delivery": ("implement",)}
 
 
@@ -69,6 +98,10 @@ def lead_response(text, phase, targets=TARGETS["code-review"]):
         elif phase == "plan":
             if set(obj) == set(targets) and all(valid_text(v) for v in obj.values()):
                 return obj
+        elif (phase == "evaluate" and set(obj) == {"revise", "feedback"} and isinstance(obj["revise"], list)
+              and obj["revise"] and all(k in targets for k in obj["revise"])
+              and len(set(obj["revise"])) == len(obj["revise"]) and valid_text(obj["feedback"])):
+            return obj
         elif set(obj) == {"accept"} and valid_text(obj["accept"], OUTPUT_LIMIT):
             return obj
         elif (phase == "evaluate" and set(obj) == {"revise", "feedback"}
@@ -119,16 +152,40 @@ class PlanRun:
         with self.lock:
             self.cancelled.set()
             self.routing.ready.set()
+            with self.routing.permissions.lock:
+                self.routing.permissions.wake()
             runners = list(self.active.values())
         for runner in runners:
             runner.cancel()
+
+    def propose(self, instruction, draft):
+        prompt = ('Revise the assignments as requested. Return only JSON with keys "focus" and "routes", '
+                  'each containing first and second. Use only existing role IDs as routes. Respect locks. '
+                  'Each focus must be a nonempty string up to 1000 characters.')
+        data = self.routing.data
+        inputs = {"draft": draft, "bindings": data["bindings"], "policy": self.routing.policy,
+                  "requested_change": instruction}
+        state, result = self.run_node("lead", "rewrite", prompt, data["goal"], inputs, lambda _: None, self.tool)
+        self.calls.append(result)
+        if state != "completed":
+            raise TaskError(result.get("error", "Plan modification stopped."), 409)
+        try:
+            return json.loads(result["output"])
+        except (ValueError, RecursionError):
+            raise TaskError("Invalid plan proposal.") from None
 
     def run_task(self, goal, emit, progress, tool, on_call) -> dict:
         self.on_call = on_call
         nodes = {n["id"]: n for n in self.plan["nodes"]}
         self.parents = {key: node["parent"] or key for key, node in nodes.items()}
         results, focus, calls, attempts = {}, {}, [], {}
-        revision = previous = None
+        self.calls, self.tool = calls, tool
+        revision, previous = None, {}
+        if self.kind == "batch":
+            goal = self.routing.data["goal"]
+            lines = [x.strip() for x in self.routing.data["materials"].splitlines() if x.strip()]
+            self.items = {str(i): text for i, text in enumerate(lines, 1)}
+            self.processed = {}
         allow_revision = self.limits["revisions"] > 0
 
         def record(key, status, **result):
@@ -157,7 +214,8 @@ class PlanRun:
         reserved = {}
 
         def schedule_child(parent, request):
-            if parent not in self.delegates or parent in self.children.values():
+            if (not self.routing.permissions.delegation or parent not in self.delegates
+                    or parent in self.children.values()):
                 raise TaskError("Delegation is disabled for this role or already used.")
             if self.limits["depth"] < 3 or len(nodes) + len(self.children) >= self.limits["nodes"]:
                 raise TaskError("Delegation exceeds the depth or node limit.")
@@ -187,7 +245,7 @@ class PlanRun:
             if (self.kind, key) in CHECK_NODES:
                 instruction += CHECK
             phase = "review"
-            if self.delivery and key not in ("implement", "requirements"):
+            if self.delivery and key in ("test", "build", "review", "lead"):
                 evidence["patch_version"] = self.delivery.artifact["version"]
                 evidence["checks"] = self.delivery.artifact["checks"]
                 evidence["patch_sha256"] = self.delivery.artifact["sha256"]
@@ -195,7 +253,7 @@ class PlanRun:
                 phase = "evaluate" if allow_revision and not revision else "final"
                 instruction += VERDICT
                 if allow_revision and not revision:
-                    instruction += (' If necessary, request one revision instead with '
+                    instruction += (' For one revision, use a role ID or an array of role IDs in revise: '
                                     '{"revise":"role ID","feedback":"specific changes"}. '
                                     'Limit feedback to 1000 characters. Allowed role IDs: ' + ", ".join(self.targets))
                 evidence["focus"] = focus
@@ -203,15 +261,21 @@ class PlanRun:
                     evidence["revision"] = revision
             elif key in focus:
                 evidence["focus"] = focus[key]
-                if revision and revision["revise"] == key:
+                if key in previous:
                     phase = "revision"
-                    evidence.update(previous=previous, feedback=revision["feedback"])
+                    evidence.update(previous=previous[key], feedback=revision["feedback"])
+            if self.kind == "batch" and key != "lead":
+                evidence.pop("previous", None)
+                evidence["items"] = {k: v for k, v in self.items.items()
+                                     if int(k) % 2 == (key == "odd") and k not in self.processed}
+                instruction += " Return only a JSON object mapping every supplied ID to its result or null on failure."
             if key in resumes:
                 phase = "resume"
                 child = resumes.pop(key)
                 evidence.update(assignment=focus[child], child_result=results[child]["output"])
                 instruction += " Evaluate the child result and complete your assignment without further delegation."
-            elif key in self.delegates and key not in self.children.values() and self.limits["depth"] >= 3:
+            elif (key in self.delegates and key not in self.children.values()
+                  and self.limits["depth"] >= 3 and self.routing.permissions.delegation):
                 instruction += DELEGATE
             return phase, instruction, evidence
 
@@ -236,7 +300,7 @@ class PlanRun:
                     elif any(results[dep]["status"] != "completed" for dep in deps):
                         record(key, "blocked")
                     elif len(running) < self.limits["parallel"]:
-                        if key == "implement":
+                        if key == "implement" and self.kind == "feature-delivery":
                             inputs = {"requirements": results["requirements"]["output"], "focus": focus["build"]}
                             if revision:
                                 inputs["feedback"] = revision["feedback"]
@@ -280,18 +344,27 @@ class PlanRun:
                             result["error"] = str(exc)
                     if status == "completed" and key == "lead":
                         failed = [f"{k}: {v['output']}" for k, v in results.items() if v.get("passed") is False]
+                        missing = [k for k in self.targets if results[k].get("missing")]
+                        if missing and self.kind == "batch":
+                            failed = ["Failed items: " + ", ".join(results[k]["missing"]) for k in missing]
                         if failed and (revision or not allow_revision):
                             status = "failed"
                             result["error"] = "Unresolved checks:\n" + "\n".join(failed)
                         elif failed:
-                            result["decision"] = {"revise": self.targets[0], "feedback": "\n".join(failed)[:2000]}
+                            result["decision"] = {"revise": missing or list(self.targets),
+                                                  "feedback": "\n".join(failed)[:2000]}
                         if status == "completed" and "revise" in result.get("decision", {}):
                             revision = result["decision"]
                             progress(key, "running", result)
                             self.round += 1
-                            target = revision["revise"]
-                            previous = results[target]["output"]
-                            pending = self.descendants(nodes, target)
+                            targets = revision["revise"]
+                            for target in targets if isinstance(targets, list) else [targets]:
+                                previous[target] = results[target]["output"]
+                                pending.update(self.descendants(nodes, target))
+                            if self.kind == "batch" and not missing:
+                                for item in list(self.processed):
+                                    if ("odd" if int(item) % 2 else "even") in previous:
+                                        self.processed.pop(item)
                             for affected in pending:
                                 results.pop(affected, None)
                                 progress(affected, "pending", {"phase": "invalidated"})
@@ -305,6 +378,8 @@ class PlanRun:
         if summary["status"] != "completed":
             error = next((r["error"] for r in results.values() if r.get("error")), "A required workflow node failed.")
             return {"error": error}
+        if self.kind == "batch":
+            summary["output"] += "\n\n" + "\n".join(f"{k}. {self.processed[k]}" for k in self.items)
         usage = [item.get("usage") for item in calls]
         costs = [item.get("cost_usd") for item in calls]
         return {**summary, "usage": {key: sum(item[key] for item in usage) for key in usage[0]} if all(usage) else None,
@@ -342,7 +417,12 @@ class PlanRun:
                 if self.cancelled.is_set():
                     raise Cancelled()
                 route = self.routing.routes.get(key, key)
-                runner = self.create(route, f"{key}-{phase}-{self.round}")
+                if phase != "rewrite":
+                    self.routing.permissions.authorize(key, route, phase, key in self.children,
+                                                       key in self.routing.retried, self.cancelled)
+                if self.cancelled.is_set():
+                    raise Cancelled()
+                runner = self.create(route, f"{key}-{phase}-{self.round}-{self.routing.version}")
                 with self.lock:
                     if self.cancelled.is_set():
                         raise Cancelled()
@@ -386,12 +466,27 @@ class PlanRun:
             if phase == "plan":
                 children = [n["id"] for n in self.plan["nodes"] if n["parent"] == key]
                 result["decision"] = lead_response(result["output"], phase, children)
-            elif key == "lead" and self.coordinated:
+            elif key == "lead" and self.coordinated and phase != "rewrite":
                 decision = lead_response(result["output"], phase, self.targets)
                 if "accept" in decision:
                     result["output"] = decision["accept"]
                 else:
                     result["decision"] = decision
+            elif self.kind == "batch":
+                try:
+                    pairs = json.loads(result["output"], object_pairs_hook=list)
+                    values = dict(pairs)
+                    if (not result["output"].strip().startswith("{") or len(values) != len(pairs)
+                            or set(values) != set(evidence["items"])):
+                        raise ValueError
+                except (TypeError, ValueError, RecursionError):
+                    raise TaskError("Batch item IDs must be complete and unique.") from None
+                valid = {k: v for k, v in values.items() if valid_text(v, 5000)}
+                with self.lock:
+                    self.processed.update(valid)
+                    result["missing"] = [k for k in values if k not in valid]
+                    result["output"] = json.dumps({k: self.processed.get(k) for k in self.items
+                                                   if int(k) % 2 == (key == "odd")}, ensure_ascii=False)
             elif (self.kind, key) in CHECK_NODES:
                 check = lead_response(result["output"], "check")
                 result.update(passed=check["passed"], output=check["report"])
