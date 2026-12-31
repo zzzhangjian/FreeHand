@@ -67,7 +67,9 @@ def test_desktop_workspace_docks_its_sidebar_and_file_panel(client, chrome_page)
     page.wait_for("getComputedStyle($('drawer')).transform === 'none'")
     assert page.eval("document.querySelector('.desktop-wordmark').checkVisibility()")
     assert page.eval("document.title.endsWith('WorkFreeHand')")
-    assert page.eval("""document.querySelectorAll('.workspace-rail button').length === 4 &&
+    assert page.eval("""!document.querySelector('.workspace-rail').checkVisibility() &&
+        $('projects').nextElementSibling === $('conversations') &&
+        $('new-conversation').closest('.create-actions') &&
         document.querySelectorAll('.drawer-tabs button[aria-label] svg').length === 4 &&
         document.querySelector('.workspace-create').checkVisibility() &&
         $('head').offsetHeight === document.querySelector('#drawer > header').offsetHeight""")
@@ -78,6 +80,11 @@ def test_desktop_workspace_docks_its_sidebar_and_file_panel(client, chrome_page)
         return !$('side').inert && side.right === main.left && main.right === drawer.left && drawer.right === innerWidth;
     })()""")
 
+    click_control(page, "#hide-side")
+    assert page.eval("""$('side').inert && document.querySelector('.workspace-rail').offsetWidth === 50 &&
+        document.querySelectorAll('.workspace-rail button').length === 8""")
+    click_control(page, ".workspace-rail button:nth-child(6)")
+    assert page.eval("!$('side').inert && !document.querySelector('.workspace-rail').checkVisibility()")
     page.set_viewport(1100, 800)
     assert page.eval("$('side').inert && $('menu').checkVisibility() && !$('drawer').hidden")
     page.eval("$('menu').click()")
@@ -87,11 +94,42 @@ def test_desktop_workspace_docks_its_sidebar_and_file_panel(client, chrome_page)
     assert not page.exceptions
 
 
+def test_desktop_sidebar_compact_width_and_task_menu(client, chrome_page):
+    from test_no_project import record
+
+    page = chrome_page
+    page.set_viewport(1280, 800)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+        window.freehandDesktop = {platform: 'darwin'};
+        localStorage.setItem('freehand.appearance', JSON.stringify({
+            language: 'zh', font: 'system', size: 14, density: 'comfortable'
+        }));
+    """})
+    sid = wb.create(client, True)
+    record(client.hub.controller(sid).dir, "Loose conversation")
+    start(page, client, sid)
+    page.wait_for("$('conversations-heading').innerText.includes('最近会话')")
+    assert page.eval("!$('project-list').childElementCount && $('add-project').checkVisibility()")
+    for key, width in [("End", 400), ("Home", 220)]:
+        page.eval("document.querySelector('.resize-side').dispatchEvent("
+                  f"new KeyboardEvent('keydown', {{key:'{key}'}}))")
+        assert page.eval(f"$('side').offsetWidth === {width} && recall('freehand.sideWidth') === {width}")
+    assert page.eval("""[...document.querySelectorAll('#side .primary-nav, #sessions, #side .brand')]
+        .every(el => el.scrollWidth <= el.clientWidth)""")
+    click_control(page, "#new-conversation")
+    menu_item(page, "新建任务")
+    page.wait_for("dialog.open && Boolean(document.querySelector('.workflow-form textarea'))")
+    assert not page.exceptions
+
+
 def test_desktop_task_from_conversation_can_be_reopened_from_its_project(client, chrome_page):
+    from test_no_project import record
+
     page = chrome_page
     page.set_viewport(1280, 800)
     page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
     sid = wb.create(client)
+    record(client.hub.controller(sid).dir, "Review")
     start(page, client, sid)
     page.eval("freehandLanguage('en')")
     page.wait_for("document.querySelector('.workflow-from-chat')?.checkVisibility()")
@@ -109,6 +147,12 @@ def test_desktop_task_from_conversation_can_be_reopened_from_its_project(client,
     page.wait_for("document.querySelector('.workflow-output')?.textContent.includes('No files were read')")
     page.wait_for("document.querySelector('.workflow-panel [role=status]')?.textContent.includes('Completed')")
     page.wait_for("Boolean(document.querySelector('#project-list .workflow-row'))")
+    assert page.eval("""document.querySelector('#project-list .task-group > .row') &&
+        !document.querySelector('#project-list .workflow-row').checkVisibility()""")
+    click_control(page, "#project-list .task-toggle")
+    page.eval("document.querySelector('.task-toggle').focus(); drawSessions()")
+    assert page.eval("""document.activeElement.matches('.task-toggle[aria-expanded=true]') &&
+        document.querySelector('#project-list .workflow-row').checkVisibility()""")
     page.eval("""[...document.querySelectorAll('.workflow-actions button')]
         .find(button => button.textContent === 'Back to conversation').click();
         document.querySelector('#project-list .workflow-row').click();""")
@@ -245,6 +289,8 @@ def test_desktop_task_history_loads_older_project_tasks(client, chrome_page):
     start(page, client, wb.create(client))
     page.eval("freehandLanguage('en')")
     page.wait_for("[...document.querySelectorAll('#project-list button')].some(b => b.textContent === 'View tasks')")
+    assert page.eval("""!document.querySelector('#project-list .task-group > .row') &&
+        !document.querySelector('#project-list .workflow-row').checkVisibility()""")
     page.eval("[...document.querySelectorAll('#project-list button')].find(b => b.textContent === 'View tasks').click()")
     page.wait_for("document.querySelectorAll('.workflow-panel .workflow-row').length === 60")
     page.eval("document.querySelector('.workflow-panel button.all').click()")
@@ -1530,6 +1576,7 @@ def test_desktop_conversation_tabs_and_bot_drafts(client, chrome_page):
     click_control(page, ".head-context .tab-close")
     page.wait_for(f"view.session === '{second}' && !document.querySelector('.session-tab')")
     assert client.request(f"/api/sessions/{first}")[0] == 200
+    click_control(page, ".bots-toggle")
     for bot, expected in [("pi", ""), ("codex", ""), ("pi", "review")]:
         click_control(page, f'[data-bot="{bot}"]')
         page.wait_for("$('dialog').open && Boolean(document.querySelector('.workflow-form select'))")
@@ -1548,6 +1595,7 @@ def test_desktop_agent_settings_apply_to_bots_and_new_workflows(client, chrome_p
     page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
     start(page, client, wb.create(client))
     page.eval("freehandLanguage('zh-CN')")
+    click_control(page, ".bots-toggle")
     page.wait_for("document.querySelector('.bots-configure')?.checkVisibility()")
     click_control(page, ".bots-configure")
     page.wait_for("Boolean(document.querySelector('.agent-settings input[name=pi]'))")

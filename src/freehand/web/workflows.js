@@ -76,8 +76,14 @@
       row.classList.add("current");
       row.setAttribute("aria-current", "page");
     }
-    row.append(icon("file"), el("span", "name raw", task.title), el("span", "meta", tr(labels[task.status])));
-    row.title = task.project || tr("No project");
+    const status = tr(labels[task.status]);
+    const marks = { completed: "✓", failed: "⊗", pending: "◷",
+      rejected: "⊘", stopped: "⊘", unconfirmed: "?" };
+    const mark = el("span", "task-mark " + task.status, marks[task.status] || "◌");
+    mark.setAttribute("aria-hidden", "true");
+    row.append(mark, el("span", "name raw", task.title), el("span", "meta", status));
+    row.title = [task.title, status, task.project || tr("No project")].join(" · ");
+    row.setAttribute("aria-label", row.title);
     return row;
   }
 
@@ -105,10 +111,58 @@
     const items = group(project).items, running = items.filter((task) => active(task.status));
     const pending = items.filter((task) => task.review_since);
     const recent = items.filter((task) => !active(task.status) && !task.review_since).slice(0, 8);
-    const shown = runningOnly(project) ? running : [...pending, ...running, ...recent];
+    const shown = runningOnly(project) ? running : [...new Set([...pending, ...running, ...recent])];
     return shown.map((task) => ({ date: task.review_since || task.created,
       priority: task.status === "pending" ? -1 : task.review_since ? 0 : active(task.status) ? 1 : 3,
-      draw: () => taskRow(task) }));
+      task, draw: () => taskRow(task) }));
+  }
+
+  // Overview refreshes replace the rows, so retain disclosure state outside the DOM.
+  const expanded = new Set();
+  function groupRows(entries, tasks, project) {
+    const parents = new Map(entries.map(entry => [entry.session, entry]));
+    const standalone = { date: tasks[0].date, priority: tasks[0].priority };
+    for (const item of tasks) {
+      const parent = parents.get(item.task.source) || standalone;
+      (parent.children ||= []).push(item.task);
+    }
+    if (standalone.children) entries.push(standalone);
+    for (const entry of entries) {
+      if (!entry.children) continue;
+      const draw = entry.draw;
+      entry.draw = () => {
+        const key = JSON.stringify([project, entry.session]);
+        const group = el("div", "task-group");
+        const list = el("div", "task-children");
+        const toggle = button("", () => {
+          if (list.hidden) expanded.add(key); else expanded.delete(key);
+          update();
+        }, "task-toggle");
+        toggle.dataset.taskGroup = key;
+        const update = () => {
+          list.hidden = !expanded.has(key);
+          toggle.setAttribute("aria-expanded", String(!list.hidden));
+        };
+        update();
+        const tasks = entry.children;
+        const failed = tasks.filter(t => t.status === "failed").length;
+        const running = tasks.some(t => active(t.status));
+        const count = el("span", "task-count", String(failed || tasks.length));
+        count.classList.toggle("failed", !!failed);
+        count.classList.toggle("live", running);
+        toggle.title = tr("Tasks") + " · " + tasks.length + (failed ? " · " + tr("Failed") + " " + failed : "");
+        if (running) toggle.title += " · " + tr("Running");
+        toggle.setAttribute("aria-label", toggle.title);
+        toggle.append(icon("chev"));
+        if (!draw) toggle.append(el("span", "", "Tasks"));
+        toggle.append(count);
+        group.append(toggle);
+        if (draw) group.append(draw());
+        list.append(...tasks.map(taskRow));
+        group.append(list);
+        return group;
+      };
+    }
   }
 
   function searchRows(box, query) {
@@ -1006,7 +1060,7 @@
       entry.hidden = hidden.includes(entry.dataset.bot);
       entry.title = defaultFor(entry.dataset.bot) || executors[entry.dataset.bot];
     }
-    bots.hidden = !enabled() || !bots.querySelector(".bot-entry:not([hidden])");
+    bots.hidden = !enabled();
   }
 
   async function agentSettings(host) {
@@ -2246,10 +2300,11 @@
       list.hidden = !list.hidden;
       toggle.setAttribute("aria-expanded", String(!list.hidden));
       keep("workfreehand.bots.folded", list.hidden);
-    }, "bots-toggle");
+    }, "bots-toggle nav-action");
     const list = el("div", "bots-list");
-    list.hidden = recall("workfreehand.bots.folded", false) === true;
+    list.hidden = recall("workfreehand.bots.folded", true) === true;
     toggle.setAttribute("aria-expanded", String(!list.hidden));
+    toggle.prepend(icon("bot"));
     toggle.append(icon("down"));
     for (const id of botIds) {
       const entry = button(executors[id], () => {
@@ -2260,21 +2315,21 @@
       entry.prepend(el("span", "bot-avatar", executors[id][0]));
       list.append(entry);
     }
-    const header = el("div", "bots-header");
-    const configure = button("", () => openSettings("agents"), "icon bots-configure");
-    configure.title = tr("Bots & Agents");
-    configure.setAttribute("aria-label", configure.title);
-    configure.append(icon("gear"));
-    header.append(toggle, configure);
-    bots.append(header, list);
+    const configure = button("Bots & Agents", () => openSettings("agents"), "bot-entry-link bots-configure");
+    list.append(configure);
+    bots.append(toggle, list);
     addEventListener("storage", event => {
       if (!event.key || event.key === preferencesKey) refreshBots();
     });
-    $("sessions").before(bots);
+    $("inbox").after(bots);
     refreshBots();
   }
   const controls = () => {
-    bots.hidden = !enabled() || !bots.querySelector(".bot-entry:not([hidden])");
+    bots.hidden = !enabled();
+    if (desktop) {
+      $("new-conversation").hidden = !enabled();
+      document.querySelector(".rail-bots").hidden = !enabled();
+    }
     fromChat.hidden = !enabled();
     if (desktop) {
       fromChat.title = tr("New task");
@@ -2292,7 +2347,7 @@
       || !group(view.state?.project).items.some((task) => task.source === view.session);
   };
   addEventListener("freehand-state", controls);
-  window.freehandTasks = { enabled, newMenu, projectStatus, runningOnly, forProject, appendHistory, searchRows,
-    controls, close, pendingTasks, reviewRows, templateLibrary, applyTemplate, agentSettings };
+  window.freehandTasks = { enabled, newMenu, projectStatus, runningOnly, forProject, groupRows, appendHistory,
+    searchRows, controls, close, pendingTasks, reviewRows, templateLibrary, applyTemplate, agentSettings };
   controls();
 })();

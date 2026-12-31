@@ -550,22 +550,48 @@
   if (desktop) {
     const rail = el("nav", "workspace-rail");
     rail.setAttribute("aria-label", tr("Navigation"));
-    const shortcut = (name, label, action) => {
+    const shortcut = (name, label, action, key) => {
       const item = button("icon", tr(label), icon(name));
+      if (key) {
+        const hint = () => {
+          const binding = window.freehandWorkbench.shortcuts()[key];
+          item.title = tr(label) + (binding ? " (" + binding.replace("Mod+", MOD) + ")" : "");
+        };
+        item.addEventListener("mouseenter", hint);
+        item.addEventListener("focus", hint);
+        hint();
+      }
       item.addEventListener("click", action);
       rail.append(item);
       return item;
     };
-    shortcut("folderOpen", "Projects", () => {
+    const reveal = id => {
+      if ($("app").classList.contains("mini")) $("menu").click();
       if (!$("sidebar-history").hidden) $("history-back").click();
-      if ($("projects").classList.contains("folded")) $("projects-heading").querySelector("button").click();
-      $("projects").scrollIntoView({ block: "start" });
-      $("projects-heading").querySelector("button").focus({ preventScroll: true });
-    });
-    shortcut("activity", "Activity", () => $("inbox").click());
-    shortcut("taskShield", "Workflows", () => openSettings("workflows"));
-    shortcut("gear", "Settings", () => $("settings").click());
-    $("side").append(rail);
+      const section = $(id);
+      if (section.hidden) return $("quick").focus();
+      const heading = $(id + "-heading").querySelector("button");
+      if (section.classList.contains("folded")) heading.click();
+      heading.scrollIntoView({ block: "nearest" });
+      heading.focus();
+    };
+    const flows = button("nav-action", tr("Workflows"), icon("gitbranch"), el("span", "", "Workflows"));
+    flows.addEventListener("click", () => openSettings("workflows"));
+    $("inbox").after(flows);
+    shortcut("plus", "New conversation", () => $("new").click(), "new");
+    shortcut("search", "Search", () => $("quick").click(), "switcher");
+    shortcut("activity", "Activity", () => $("inbox").click(), "tasks");
+    shortcut("bot", "Bots", () => {
+      $("menu").click();
+      const toggle = document.querySelector(".bots-toggle");
+      if (toggle.getAttribute("aria-expanded") === "false") toggle.click();
+      toggle.focus();
+    }).classList.add("rail-bots");
+    shortcut("gitbranch", "Workflows", () => flows.click());
+    shortcut("folderOpen", "Projects", () => reveal("projects"));
+    shortcut("chats", "Recent conversations", () => reveal("conversations"));
+    shortcut("gear", "Settings", () => $("settings").click(), "settings");
+    $("app").append(rail);
     const create = button("icon workspace-create", tr("New conversation"), icon("plus"));
     create.addEventListener("click", () => $("new").click());
     conversationTabs().after(create);

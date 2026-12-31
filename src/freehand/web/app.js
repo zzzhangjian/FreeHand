@@ -34,6 +34,8 @@ const ICONS = {
   rewind: "M4.5 9.5A8 8 0 1 1 6 16.5M4 4.5v5h5",
   branch: "M6 4v10M6 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9.5c0 5-6 4-11 7",
   pin: "M9 4h6M10 4v5.5L7 13h10l-3-3.5V4M12 13v7",
+  bot: "M4 7h16v12H4zM12 7V3M9 12v2m6-2v2M2 11v4m20-4v4",
+  chats: "M3 4h14v11H8l-5 4zM20 8h1v13l-4-3h-6",
   side: "M4 5h16v14H4zM9.5 5v14",
   file: "M7 3h7l4 4v14H7zM14 3v4h4",
   folder: "M3 7V5h6l2 2h10v13H3z", folderOpen: "M3 20V5h6l2 2h8v3M3 20l3-10h15l-3 10z", refresh: "M20 5v5h-5M20 10a8 8 0 1 0-1 7",
@@ -3101,7 +3103,8 @@ function commandPalette() {
 
 function initPanelResize() {
   for (const [id, prop, min, max, direction] of [
-    ["side", "--sidebar-width", 210, 420, 1], ["drawer", "--drawer-width", desktop ? 290 : 340, 900, -1],
+    ["side", "--sidebar-width", desktop ? 220 : 210, desktop ? 400 : 420, 1],
+    ["drawer", "--drawer-width", desktop ? 290 : 340, 900, -1],
   ]) {
     const panel = $(id), handle = el("div", `resize-handle resize-${id}`);
     handle.tabIndex = 0;
@@ -3124,7 +3127,7 @@ function initPanelResize() {
     else {
       handle.setAttribute("aria-valuemin", String(min));
       handle.setAttribute("aria-valuemax", String(max));
-      handle.setAttribute("aria-valuenow", String(id === "side" ? 264 : 500));
+      handle.setAttribute("aria-valuenow", String(id === "side" ? (desktop ? 272 : 264) : 500));
     }
     handle.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
@@ -4047,9 +4050,11 @@ function appendSessions(box, group) {
   const tasks = window.freehandTasks?.forProject(group.path) || [];
   const filtered = window.freehandTasks?.runningOnly(group.path);
   const entries = rows.filter((s) => !filtered || rowBusy(s)).map((s) => ({
-    date: s.asked, priority: s.question_count ? 0 : rowBusy(s) ? 1 : s.pinned ? 2 : 3, draw: () => sessionRow(s),
+    session: s.id, date: s.asked,
+    priority: s.question_count ? 0 : rowBusy(s) ? 1 : s.pinned ? 2 : 3, draw: () => sessionRow(s),
   }));
-  entries.push(...tasks);
+  if (tasks.length && !filtered) window.freehandTasks.groupRows(entries, tasks, group.path);
+  else entries.push(...tasks);
   if (tasks.length || filtered) entries.sort((a, b) => a.priority - b.priority || b.date - a.date);
   for (const entry of entries) box.append(entry.draw());
   if (!entries.length) box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
@@ -4176,10 +4181,15 @@ function drawSessions() {
   const active = document.activeElement, root = $("sessions"), scroll = root.scrollTop;
   if (active?.matches(".proj-head input")) return;  // polling must not discard a name being edited
   const focused = root.contains(active) ? active.closest?.(".row, .proj-head") : null;
+  const disclosure = active?.dataset.taskGroup;
   const task = focused?.dataset.task;
   const menu = focused?.querySelector("[data-menu]")?.dataset.menu;
   drawSessionLists();
-  if (task) {
+  if (disclosure) {
+    const buttons = root.querySelectorAll("[data-task-group]");
+    [...buttons].find(b => b.dataset.taskGroup === disclosure)?.focus({ preventScroll: true });
+    root.scrollTop = scroll;
+  } else if (task) {
     [...root.querySelectorAll("[data-task]")].find((b) => b.dataset.task === task)?.focus({ preventScroll: true });
     root.scrollTop = scroll;
   } else if (menu && menu !== view.menuFrom?.dataset.menu) {
@@ -4257,7 +4267,7 @@ function drawSessionLists() {
     if (open) appendSessions(box, p);
     list.append(box);
   }
-  if (!projects.length) list.append(el("div", "none", "No projects yet"));
+  if (!desktop && !projects.length) list.append(el("div", "none", "No projects yet"));
   if ((view.overview?.projects_total ?? projects.length) > shown.length) list.append(viewAll("projects"));
   drawActivity();
   drawTitle();
@@ -4266,7 +4276,16 @@ function drawSessionLists() {
 
 // The sidebar's three headings stay in sight: one whose list is above the fold stacks at the top, one whose list is
 // below it at the bottom. Clicked there it scrolls to its list; in its place it folds the list away.
-const SECTIONS = ["pinned", "conversations", "projects"];
+const SECTIONS = desktop ? ["pinned", "projects", "conversations"] : ["pinned", "conversations", "projects"];
+if (desktop) {
+  $("conversations").before($("projects"));
+  $("conversations-heading").querySelector("button").textContent = "Recent conversations";
+  const create = el("div", "create-actions");
+  $("new").before(create);
+  create.append($("new"), $("new-conversation"));
+  $("new-conversation").title = "New conversation or task";
+  $("new-conversation").setAttribute("aria-label", "New conversation or task");
+}
 function stackHeads() {
   const shown = SECTIONS.filter((id) => !$(id).hidden);
   for (const id of SECTIONS) {
@@ -7614,7 +7633,7 @@ $("more").append(icon("moreVertical"));
 $("attach").append(icon("plus"));
 $("new").prepend(icon("plus"));
 $("add-project").append(icon("plus"));
-$("new-conversation").append(icon("plus"));
+$("new-conversation").append(icon(desktop ? "down" : "plus"));
 for (const id of SECTIONS) setupSection(id);
 $("sessions").addEventListener("scroll", markStuck, { passive: true });
 new ResizeObserver(markStuck).observe($("sessions"));
@@ -7783,6 +7802,7 @@ function toggleSide() {
 function drawSideButtons() {
   const docked = !sideOver();
   const hidden = docked && app.classList.contains("noside");
+  app.classList.toggle("mini", desktop && hidden);
   const overlay = !docked && app.classList.contains("nav");
   const sideHidden = docked ? hidden : !overlay;
   const focusWasInside = $("side").contains(document.activeElement);

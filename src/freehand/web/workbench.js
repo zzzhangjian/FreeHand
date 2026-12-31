@@ -14,11 +14,13 @@
   const defaultKeys = { new: "Mod+N", switcher: "Mod+K", settings: "Mod+,", sidebar: "Mod+B",
     files: "Alt+1", git: "Alt+2", terminal: "Mod+J", tasks: "Alt+4", health: "Alt+5", panel: "Mod+Alt+B" };
   let recordingKey = false;
+  const shortcuts = () => ({ ...defaultKeys, ...recall("freehand.keybindings", {}) });
   const syncKeys = () => {
-    const keys = { ...defaultKeys, ...recall("freehand.keybindings", {}) };
+    const keys = shortcuts();
     desktop?.setShortcuts?.(keys).catch(() => toast("Native shortcut settings could not be updated."));
     const hint = $("new").querySelector("kbd");
     if (hint) hint.textContent = keys.new.replace("Mod+", MOD);
+    if (desktop) $("quick").querySelector("kbd").textContent = keys.switcher.replace("Mod+", MOD);
   };
   let selected = "files";
   // a commit message being written outlives the Git panel being drawn again (a stage, an unstage, a refresh), one per
@@ -3067,7 +3069,7 @@
   }
 
   window.freehandWorkbench = { open, render, updateControls, refreshUpdate, feedback, editor, resetModels,
-    selected: () => selected, saveCommitDrafts,
+    selected: () => selected, saveCommitDrafts, shortcuts,
     actions: () => sections.map((s) => ({
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings") : tr("Side panel"),
       run: () => open(s[0]),
