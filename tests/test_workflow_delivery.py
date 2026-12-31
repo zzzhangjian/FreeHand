@@ -323,3 +323,92 @@ def test_both_contributors_can_delegate_without_holding_worker_slots(client):
         assert len(fake.requests) == 8
     finally:
         fake.close()
+
+
+def test_plan_review_lock_revision_and_cross_executor_child(client, tmp_path, monkeypatch):
+    from test_workflows import fake_cli
+
+    fake_cli(monkeypatch, tmp_path, """
+import json, sys
+assert sys.argv[1:] == ["codex", "worker"]
+prompt = sys.stdin.read()
+assert "new focus" in prompt
+answer = "verified" if "child evidence" in prompt else '{"delegate":"check","reason":"need evidence"}'
+print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":answer}}))
+print(json.dumps({"type":"turn.completed"}))
+""")
+    fake = FakeResponses([[say('{"first":"research","second":"compare"}')], [say("second")],
+                          [say("child evidence")], [say(ACCEPT)]])
+    try:
+        task = start(client, fake, "task-division", approval="full", limits={"parallel": 1}, delegates=["first"],
+                     bindings={"first": {"executor": "codex", "model": "worker"}},
+                     routing={"review": True, "locks": ["first"], "children": {"first": "lead"}})
+        path = f"/api/tasks/{task['id']}"
+        wait_until(lambda: any(e["kind"] == "plan_change" for e in client.request(path)[1]["events"]))
+        body = {"version": 1, "focus": {"first": "new focus", "second": "compare"},
+                "routes": {"first": "first", "second": "second"}}
+        assert client.request(path + "/revision", {**body, "version": 0})[0] == 409
+        assert client.request(path + "/revision", {**body, "routes": dict.fromkeys(body["routes"], "second")})[0] == 409
+        assert len(fake.requests) == 1
+        assert client.request(path + "/revision", body)[0] == 200
+        task = finish(client, task)
+        assert task["status"] == "completed", task
+        assert task["children"][0]["binding"]["executor"] == "model"
+        assert "verified" in str(fake.requests[-1]["input"])
+    finally:
+        fake.close()
+
+
+def test_failed_role_reassigned_once_without_repeating_sibling(client):
+    from fakes import call
+
+    fake = FakeResponses([[say('{"first":"research","second":"compare"}')],
+                          [call("bash", 1, command="echo blocked")], [say("second")],
+                          [say("replacement")], [say(ACCEPT)]])
+    try:
+        task = start(client, fake, "task-division", approval="full", limits={"parallel": 1},
+                     bindings={"first": {"executor": "model", "model": "original", "connection": "current"}},
+                     routing={"fallback": {"first": "lead"}})
+        task = finish(client, task)
+        assert task["status"] == "completed", task
+        assert [r["model"] for r in fake.requests] == ["lead", "original", "lead", "lead", "lead"]
+        assert sum(e.get("actor") == "fallback" for e in task["events"]) == 1
+        assert "replacement" in str(fake.requests[-1]["input"])
+    finally:
+        fake.close()
+
+
+def test_disallow_locked_fallback_and_child_tool_escalation(client):
+    body = goal(template="task-division", version=1, executor="model", connection="current", model="lead",
+                bindings={"second": {"executor": "codex"}}, delegates=["first"], approval="full")
+    for policy in ({"locks": ["first"], "fallback": {"first": "second"}}, {"children": {"first": "second"}}):
+        assert client.request("/api/tasks", {**body, "routing": policy})[0] == 409
+
+
+def test_cross_cli_child_returns_to_parent(client, tmp_path, monkeypatch):
+    from test_workflows import fake_cli
+
+    fake_cli(monkeypatch, tmp_path, """
+import json, sys
+name, model = sys.argv[1:]
+prompt = sys.stdin.read()
+if name == "claude":
+    answer = "checked detail" if "delegated subtask" in prompt else "other contributor"
+    print(json.dumps(dict(type="result", subtype="success", result=answer)))
+else:
+    assert name == "codex"
+    answer = "checked by child" if "checked detail" in prompt else '{"delegate":"check","reason":"verify"}'
+    print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":answer}}))
+    print(json.dumps({"type":"turn.completed"}))
+""")
+    fake = FakeResponses([[say('{"first":"research","second":"compare"}')], [say(ACCEPT)]])
+    try:
+        task = start(client, fake, "task-division", approval="full", delegates=["first"],
+                     bindings={"first": {"executor": "codex"}, "second": {"executor": "claude"}},
+                     routing={"children": {"first": "second"}})
+        task = finish(client, task)
+        assert task["status"] == "completed", task
+        assert task["children"][0]["binding"]["executor"] == "claude"
+        assert "checked by child" in str(fake.requests[-1]["input"])
+    finally:
+        fake.close()

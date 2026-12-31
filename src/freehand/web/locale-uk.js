@@ -1938,6 +1938,11 @@ export default {
   "Allow one subtask with the same executor and permissions":
     "Дозволити одне підзавдання з тим самим виконавцем і правами",
   "Waiting for subtask": "Очікування підзавдання",
+  "Review plan before execution": "Перевірити план перед запуском",
+  "Lock executor": "Закріпити виконавця",
+  "Delegate to": "Делегувати",
+  "Reassign on failure": "Перепризначити в разі помилки",
+  "Allow one subtask": "Дозволити одне підзавдання",
   "Run workflow": "Запустити процес",
   "Model connection": "Підключення моделі",
   "$1 levels · $2 nodes": "Рівнів: $1 · Вузлів: $2",

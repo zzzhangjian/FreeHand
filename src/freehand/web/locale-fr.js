@@ -1990,6 +1990,11 @@ export default {
   "Allow one subtask with the same executor and permissions":
     "Autoriser une sous-tâche avec le même exécutant et les mêmes droits",
   "Waiting for subtask": "En attente de la sous-tâche",
+  "Review plan before execution": "Vérifier le plan avant exécution",
+  "Lock executor": "Verrouiller l’exécutant",
+  "Delegate to": "Déléguer à",
+  "Reassign on failure": "Réattribuer en cas d’échec",
+  "Allow one subtask": "Autoriser une sous-tâche",
   "Run workflow": "Lancer le flux",
   "Model connection": "Connexion au modèle",
   "$1 levels · $2 nodes": "$1 niveaux · $2 nœuds",

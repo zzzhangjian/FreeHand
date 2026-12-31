@@ -1203,6 +1203,8 @@ def test_desktop_task_runs_other_templates(client, chrome_page, template, depth,
         levels = page.eval("[...dialog.querySelectorAll('.workflow-route')].map(e=>+e.dataset.depth)")
         assert max(levels) == depth
         if template == "task-division":
+            page.eval("dialog.querySelector('[name=review]').click()")
+            page.eval("dialog.querySelector('[name=locks]').click()")
             page.eval("dialog.querySelector('[name=delegate][value=first]').click()")
             page.eval("dialog.querySelector('[name=parallel]').value = 1")
             count += 1
@@ -1211,9 +1213,16 @@ def test_desktop_task_runs_other_templates(client, chrome_page, template, depth,
         page.wait_for("Boolean(document.querySelector('.workflow-approval button'))")
         assert not fake.requests
         page.eval("document.querySelector('.workflow-approval button').click()")
+        if template == "task-division":
+            page.wait_for("Boolean(document.querySelector('.workflow-revision textarea'))")
+            assert page.eval("document.querySelector('.workflow-revision select').disabled")
+            assert len(fake.requests) == 1
+            page.eval("document.querySelector('.workflow-revision textarea').value = 'updated focus'")
+            page.eval("document.querySelector('.workflow-revision button').click()")
         page.wait_for("document.querySelector('.workflow-view .workflow-output')?.textContent === 'final result'")
         assert page.eval("document.querySelectorAll('.workflow-view [data-node]').length") == count
         if template == "task-division":
+            assert "updated focus" in str(fake.requests[1]["input"])
             child = "document.querySelector('.workflow-view [data-node=first-child]')"
             assert page.eval(child + ".dataset.depth") == "3"
             assert "independent calculation" in page.eval(child + ".textContent")

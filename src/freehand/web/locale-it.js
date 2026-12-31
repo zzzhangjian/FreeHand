@@ -1974,6 +1974,11 @@ export default {
   "Allow one subtask with the same executor and permissions":
     "Consenti una sottoattività con lo stesso esecutore e gli stessi permessi",
   "Waiting for subtask": "In attesa della sottoattività",
+  "Review plan before execution": "Verifica il piano prima di eseguire",
+  "Lock executor": "Blocca esecutore",
+  "Delegate to": "Delega a",
+  "Reassign on failure": "Riassegna in caso di errore",
+  "Allow one subtask": "Consenti una sottoattività",
   "Run workflow": "Avvia flusso",
   "Model connection": "Connessione al modello",
   "$1 levels · $2 nodes": "$1 livelli · $2 nodi",

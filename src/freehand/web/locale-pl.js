@@ -1939,6 +1939,11 @@ export default {
   "Allow one subtask with the same executor and permissions":
     "Zezwól na jedno podzadanie z tym samym wykonawcą i uprawnieniami",
   "Waiting for subtask": "Oczekiwanie na podzadanie",
+  "Review plan before execution": "Sprawdź plan przed wykonaniem",
+  "Lock executor": "Zablokuj wykonawcę",
+  "Delegate to": "Deleguj do",
+  "Reassign on failure": "Przydziel ponownie po błędzie",
+  "Allow one subtask": "Zezwól na jedno podzadanie",
   "Run workflow": "Uruchom przepływ",
   "Model connection": "Połączenie modelu",
   "$1 levels · $2 nodes": "Poziomy: $1 · Węzły: $2",

@@ -1919,6 +1919,11 @@ export default {
   "Allow one subtask with the same executor and permissions":
     "Cho phép một tác vụ con với cùng trình thực thi và quyền",
   "Waiting for subtask": "Đang chờ tác vụ con",
+  "Review plan before execution": "Xem lại kế hoạch trước khi chạy",
+  "Lock executor": "Khóa trình thực thi",
+  "Delegate to": "Ủy quyền cho",
+  "Reassign on failure": "Giao lại khi thất bại",
+  "Allow one subtask": "Cho phép một tác vụ con",
   "Run workflow": "Chạy quy trình",
   "Model connection": "Kết nối mô hình",
   "$1 levels · $2 nodes": "$1 cấp · $2 nút",

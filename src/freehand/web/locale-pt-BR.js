@@ -1937,6 +1937,11 @@ export default {
   "Allow one subtask with the same executor and permissions":
     "Permitir uma subtarefa com o mesmo executor e as mesmas permissões",
   "Waiting for subtask": "Aguardando subtarefa",
+  "Review plan before execution": "Revisar plano antes de executar",
+  "Lock executor": "Bloquear executor",
+  "Delegate to": "Delegar para",
+  "Reassign on failure": "Reatribuir em caso de falha",
+  "Allow one subtask": "Permitir uma subtarefa",
   "Run workflow": "Executar fluxo",
   "Model connection": "Conexão do modelo",
   "$1 levels · $2 nodes": "$1 níveis · $2 nós",

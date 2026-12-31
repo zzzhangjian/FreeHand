@@ -1940,6 +1940,11 @@ export default {
   "Allow one subtask with the same executor and permissions":
     "Izinkan satu subtugas dengan pelaksana dan izin yang sama",
   "Waiting for subtask": "Menunggu subtugas",
+  "Review plan before execution": "Tinjau rencana sebelum eksekusi",
+  "Lock executor": "Kunci pelaksana",
+  "Delegate to": "Delegasikan ke",
+  "Reassign on failure": "Alihkan jika gagal",
+  "Allow one subtask": "Izinkan satu subtugas",
   "Run workflow": "Jalankan alur kerja",
   "Model connection": "Koneksi model",
   "$1 levels · $2 nodes": "$1 tingkat · $2 simpul",

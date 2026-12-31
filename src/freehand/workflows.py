@@ -24,6 +24,7 @@ from freehand.workflow_approval import audit, initial_decision, workflow_scope
 from freehand.workflow_budget import limits_for
 from freehand.workflow_delivery import Delivery, base_commit
 from freehand.workflow_review import PlanRun
+from freehand.workflow_routing import ROLES, Routing, validate_routes
 
 ACTIVE = ("running", "stopping")
 INPUT_LIMIT = 32_000
@@ -394,11 +395,16 @@ class Tasks:
                 raise TaskError("This role cannot delegate.", 409)
             if delegates:
                 data["delegates"] = sorted(set(delegates))
+            if "routing" in body:
+                if plan["id"] != "task-division":
+                    raise TaskError("Routing requires the task division template.")
+                validate_routes(data, body["routing"], {role: role for role in ROLES})
+                data["routing"] = body["routing"]
             data["workflow"] = plan
             data["approval"] = body.get("approval", "ask")
             if data["approval"] not in ("ask", "auto", "full"):
                 raise TaskError("Choose an approval level.")
-        elif {"approval", "bindings", "coordinate", "limits", "delegates"} & body.keys():
+        elif {"approval", "bindings", "coordinate", "limits", "delegates", "routing"} & body.keys():
             raise TaskError("Approval levels require a supported workflow.", 409)
         saved, project = json.dumps(data, sort_keys=True), str(cwd) if cwd else ""
         with self.lock:
@@ -432,6 +438,14 @@ class Tasks:
             if state == "running":
                 self.launch(tid, data, runner)
             return self.detail(tid)
+
+    def revise(self, tid, body):
+        with self.lock:
+            entry = self.running.get(tid)
+            if not entry or entry[0].is_set() or not isinstance(entry[1], PlanRun):
+                raise TaskError("No pending plan.", 409)
+            entry[1].routing.approve(body)
+        return {"ok": True}
 
     def decide(self, tid, body):
         choice = body.get("decision")
@@ -507,6 +521,12 @@ class Tasks:
         if data["workflow"]["id"] == "feature-delivery":
             delivery = Delivery(cwd, self.path.parent / "task-runs" / tid / "delivery", cfg["base"])
 
+        def log(change):
+            with self.connect() as db:
+                self.event(db, tid, "plan_change", change)
+
+        routing = Routing(data, log)
+
         def create(key, attempt):
             route = data.get("bindings", {}).get(key, data)
             name = route["executor"]
@@ -523,7 +543,7 @@ class Tasks:
                 return FreehandTask(workdir, config)
             return self.direct_model(f"{tid}-{key}-{attempt}", config)
 
-        return PlanRun(data["workflow"], create, coordinated="bindings" in data, delivery=delivery,
+        return PlanRun(data["workflow"], create, routing, coordinated="bindings" in data, delivery=delivery,
                        limits=data.get("limits"), delegates=data.get("delegates", ()))
 
     def executor(self, tid: str, executor: str, connection: str | None, model: str | None, cwd: Path | None):
@@ -593,7 +613,7 @@ class Tasks:
             with self.connect() as db:
                 if state == "pending" and "delegate" in result:
                     self.event(db, tid, "delegation", {"id": node_id, **result,
-                                                       "binding": data["bindings"][result["parent"]]})
+                                                       "binding": data["bindings"][result["route"]]})
                 self.event(db, tid, "node", {"node": node_id, "status": state, "result": result})
 
         def on_call(key, parent, phase):

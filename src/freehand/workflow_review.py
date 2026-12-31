@@ -99,7 +99,8 @@ def delegation(text):
 
 
 class PlanRun:
-    def __init__(self, plan, create, coordinated, delivery=None, limits=None, delegates=()):
+    def __init__(self, plan, create, routing, coordinated, delivery=None, limits=None, delegates=()):
+        self.routing = routing
         self.delegates = set(delegates)
         self.children = {}
         self.limits = limits or DEFAULTS
@@ -117,6 +118,7 @@ class PlanRun:
     def cancel(self) -> None:
         with self.lock:
             self.cancelled.set()
+            self.routing.ready.set()
             runners = list(self.active.values())
         for runner in runners:
             runner.cancel()
@@ -147,6 +149,8 @@ class PlanRun:
                 return False
             focus.update(plan["decision"])
             progress(parent, "running", plan)
+            if parent == "lead":
+                self.routing.checkpoint(focus)
             return True
 
         resumes = {}
@@ -164,7 +168,9 @@ class PlanRun:
             self.parents[child] = parent
             resumes[parent] = child
             focus[child] = request["delegate"]
-            progress(child, "pending", {"parent": parent, "depth": 3, **request})
+            route = self.routing.child(parent)
+            self.routing.routes[child] = route
+            progress(child, "pending", {"parent": parent, "depth": 3, "route": route, **request})
             pending[child] = {"dependencies": []}
             pending[parent] = {"dependencies": [child]}
 
@@ -257,6 +263,11 @@ class PlanRun:
                     calls.append(result)
                     if self.cancelled.is_set():
                         status, result = "stopped", {}
+                    if (status == "failed" and attempts[key] == 1 and key in ("first", "second")
+                            and result.get("invoked") and self.routing.reassign(key)):
+                        progress(key, "pending", result)
+                        pending[key] = nodes[key]
+                        continue
                     if status == "completed" and self.kind == "task-division" and key != "lead":
                         try:
                             request = delegation(result["output"])
@@ -330,7 +341,8 @@ class PlanRun:
             try:
                 if self.cancelled.is_set():
                     raise Cancelled()
-                runner = self.create(self.children.get(key, key), f"{phase}-{self.round}")
+                route = self.routing.routes.get(key, key)
+                runner = self.create(route, f"{key}-{phase}-{self.round}")
                 with self.lock:
                     if self.cancelled.is_set():
                         raise Cancelled()
@@ -351,7 +363,16 @@ class PlanRun:
                 label = "Independent reviews" if self.kind == "code-review" else "Workflow inputs"
                 prompt += f"\n\n{label}:\n" + json.dumps(evidence, ensure_ascii=False)
             stream = emit if key == "lead" and not self.coordinated else lambda _: None
-            result = runner.run_task(prompt, stream, lambda name, started: tool(name, started, key))
+            try:
+                result = runner.run_task(prompt, stream, lambda name, started: tool(name, started, key))
+            except Cancelled:
+                raise
+            except Exception:
+                if key in self.routing.policy.get("fallback", {}):
+                    return "failed", {"invoked": True, "error": "Executor failed.", "route": route}
+                raise
+            result["invoked"] = True
+            result["route"] = route
             if self.delivery:
                 self.delivery.workspace(key)
             result["phase"] = phase

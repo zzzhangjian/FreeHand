@@ -279,7 +279,59 @@
     revisions: ["Revisions", 1], depth: ["Maximum depth", 3], nodes: ["Node limit", 8],
   };
 
-  const delegateLabel = "Allow one subtask with the same executor and permissions";
+
+  const routingLabels = { review: "Review plan before execution", locks: "Lock executor",
+    children: "Delegate to", fallback: "Reassign on failure" };
+
+  function routingFields(plan, initial, field, container) {
+    const saved = initial.template === plan.id ? initial.routing : null;
+    const check = (key, checked) => {
+      const input = el("input");
+      input.type = "checkbox";
+      input.name = key;
+      input.checked = Boolean(checked);
+      const label = field(tr(routingLabels[key]), input);
+      label.className = "workflow-delegate";
+      return { input, label };
+    };
+    const review = check("review", saved?.review);
+    container.prepend(review.label);
+    const rows = [];
+    for (const row of container.querySelectorAll("fieldset")) {
+      const role = row.dataset.node;
+      if (role === "lead") continue;
+      const lock = check("locks", saved?.locks?.includes(role));
+      row.append(lock.label);
+      const select = (key) => {
+        const control = el("select");
+        control.name = key;
+        control.append(new Option(tr("Default"), ""));
+        for (const node of plan.nodes) {
+          control.append(new Option(localized(node, "role"), node.id));
+        }
+        control.value = saved?.[key]?.[role] || "";
+        row.append(field(tr(routingLabels[key]), control));
+        return control;
+      };
+      const child = select("children"), fallback = select("fallback");
+      const update = () => {
+        child.disabled = !row.querySelector("[name=delegate]").checked;
+        fallback.disabled = lock.input.checked;
+      };
+      row.addEventListener("change", update);
+      update();
+      rows.push({ role, lock, child, fallback });
+    }
+    return () => {
+      const routing = { review: review.input.checked, locks: [], children: {}, fallback: {} };
+      for (const { role, lock, child, fallback } of rows) {
+        if (lock.input.checked) routing.locks.push(role);
+        if (!child.disabled && child.value) routing.children[role] = child.value;
+        if (!fallback.disabled && fallback.value) routing.fallback[role] = fallback.value;
+      }
+      return routing;
+    };
+  }
 
   function workflowRoutes(plan, capability, initial, field) {
     const profiles = capability.connections.filter((item) => item.supported);
@@ -333,7 +385,7 @@
         check.checked = initial.template === plan.id && Boolean(initial.delegates?.includes(node.id));
         check.value = node.id;
         check.name = "delegate";
-        const permission = field(tr(delegateLabel), check);
+        const permission = field(tr("Allow one subtask"), check);
         permission.className = "workflow-delegate";
         row.append(permission);
       }
@@ -341,6 +393,7 @@
       controls.set(node.id, { mode, read: () => ({ executor: mode.value,
         connection: external.includes(mode.value) ? null : profile.value, model: model.value.trim() }) });
     }
+    const policy = plan.id === "task-division" && routingFields(plan, initial, field, container);
     const read = () => {
       const lead = controls.get("lead").read();
       const bindings = {};
@@ -348,7 +401,7 @@
         if (key !== "lead" && control.mode.value !== "inherit") bindings[key] = control.read();
       }
       const delegates = [...container.querySelectorAll("[name=delegate]:checked")].map(input => input.value);
-      return { ...lead, bindings, delegates };
+      return { ...lead, bindings, delegates, ...(policy ? { routing: policy() } : {}) };
     };
     const scope = el("p", "muted");
     function refresh() {
@@ -693,9 +746,24 @@
           el("p", "raw", task.bindings ? tr(levels[task.approval])
             : [tr(levels[task.approval]), task.connection, task.model].join(" · ")),
           el("p", "muted", workflowScope(plan, task.bindings)), templateNodes(plan, task.bindings));
+        if (task.routing) {
+          const policy = task.routing;
+          if (policy.review) approval.append(el("p", "", tr(routingLabels.review)));
+          for (const node of plan.nodes.filter(n => n.parent)) {
+            const role = localized(node, "role");
+            if (policy.locks?.includes(node.id)) {
+              approval.append(el("p", "raw", role + " · " + tr(routingLabels.locks)));
+            }
+            for (const key of ["children", "fallback"]) {
+              const target = policy[key]?.[node.id];
+              if (target) approval.append(el("p", "raw",
+                [role, tr(routingLabels[key]), routeLabel(task.bindings[target])].join(" · ")));
+            }
+          }
+        }
         if (task.delegates?.length) {
           const roles = plan.nodes.filter(n => task.delegates.includes(n.id)).map(n => localized(n, "role"));
-          approval.append(el("p", "raw", roles.join(", ") + " · " + tr(delegateLabel)));
+          approval.append(el("p", "raw", roles.join(", ") + " · " + tr("Allow one subtask")));
         }
         if (task.limits) {
           approval.append(el("p", "muted raw", Object.entries(limits).map(([key, [label]]) =>
@@ -725,7 +793,7 @@
               .filter(([key]) => key !== "lead" && !task.inherited?.includes(key)));
             await templateDraft(task.project, task.source, templateRef(plan), "",
               { goal, materials, executor, connection, model, template: plan.id, bindings: overrides,
-                limits: task.limits, delegates: task.delegates });
+                limits: task.limits, delegates: task.delegates, routing: task.routing });
           }
         } catch (failure) {
           error.textContent = failure.message;
@@ -736,6 +804,57 @@
         button(tr("Edit"), () => decide("edit")), button(tr("Reject"), () => decide("reject")));
       approval.append(controls, error);
     }
+    function planChange(task, evt) {
+      const roles = task.workflow.nodes.filter(node => node.parent);
+      const name = key => localized(task.workflow.nodes.find(n => n.id === key), "role");
+      if (evt.actor === "fallback") {
+        const row = nodeRows.get(evt.role);
+        row.details.append(el("p", "raw", tr(routingLabels.fallback) + " · " + routeLabel(task.bindings[evt.to])));
+        return;
+      }
+      approval.querySelector(".workflow-revision")?.remove();
+      const history = el("details", "workflow-history");
+      history.append(el("summary", "raw", "v" + evt.version + " · " + tr("Details")));
+      for (const { id: key } of roles) {
+        history.append(el("p", "raw", name(key) + " · " + routeLabel(task.bindings[evt.routes[key]])),
+          el("p", "workflow-goal raw", evt.focus[key]));
+      }
+      approval.append(history);
+      if (evt.actor || task.status !== "running") return;
+      const form = el("form", "workflow-form workflow-revision"), controls = {};
+      form.append(el("strong", "", tr(routingLabels.review)));
+      for (const { id: key } of roles) {
+        const text = el("textarea"), route = el("select");
+        text.value = evt.focus[key];
+        text.maxLength = 1000;
+        text.required = true;
+        text.setAttribute("aria-label", name(key));
+        route.setAttribute("aria-label", name(key));
+        for (const node of task.workflow.nodes) {
+          route.append(new Option(name(node.id) + " · " + routeLabel(task.bindings[node.id]), node.id));
+        }
+        route.value = evt.routes[key];
+        route.disabled = Boolean(task.routing.locks?.includes(key));
+        form.append(el("strong", "raw", name(key)), route, text);
+        controls[key] = { text, route };
+      }
+      const submit = el("button", "btn ink", tr("Approve")), error = el("p", "workflow-error");
+      submit.type = "submit";
+      form.append(error, submit);
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const focus = {}, routes = {};
+        for (const [key, control] of Object.entries(controls)) {
+          focus[key] = control.text.value;
+          routes[key] = control.route.value;
+        }
+        submit.disabled = true;
+        try { await api(`/api/tasks/${id}/revision`, { version: evt.version, focus, routes }); }
+        catch (failure) { error.textContent = failure.message; submit.disabled = false; }
+      };
+      approval.append(form);
+    }
+
     function render(task) {
       const model = task.result.actual_model || task.model;
       const executor = tr(executors[task.executor] || task.executor);
@@ -771,7 +890,8 @@
           details.dataset.node = node.id;
           details.append(title);
           if (task.bindings) {
-            details.append(el("p", "muted raw", routeLabel(task.bindings[node.id] || task.bindings[node.parent])));
+            const assignment = routeLabel(node.binding || task.bindings[node.id]);
+            details.append(el("p", "muted raw workflow-assignment", assignment));
           }
           if (node.reason) details.append(el("p", "workflow-goal raw", node.reason));
           details.append(content);
@@ -789,6 +909,7 @@
         if (evt.seq <= after) continue;
         after = evt.seq;
         if (evt.kind === "approval") approvalCard(task, evt);
+        if (evt.kind === "plan_change") planChange(task, evt);
         if (evt.kind === "call" && task.limits) {
           const row = nodeRows.get(evt.node);
           if (!row.calls) {
@@ -805,8 +926,8 @@
           toolStatus.textContent = [nodeRows.get(evt.node)?.role, tr("Tool $1", evt.name)].filter(Boolean).join(" · ");
         }
         if (evt.kind === "delegation" && !nodeRows.has(evt.id)) {
-          const { parent, delegate, reason } = evt;
-          addNode({ id: evt.id, parent, role: delegate, role_zh: delegate, reason });
+          const { parent, delegate, reason, binding } = evt;
+          addNode({ id: evt.id, parent, role: delegate, role_zh: delegate, reason, binding });
           meter.max = nodeRows.size;
           nodes.querySelector("h2").textContent = tr("$1 levels · $2 nodes", evt.depth, nodeRows.size);
         }
@@ -815,6 +936,9 @@
           row.state = evt.status;
           row.title.textContent = row.role + " · " + tr(nodeStatus[evt.status]);
           const result = evt.result;
+          if (result.route && task.bindings) {
+            row.details.querySelector(".workflow-assignment").textContent = routeLabel(task.bindings[result.route]);
+          }
           const usage = result.usage;
           const decision = result.decision;
           let report = evt.status === "waiting" ? null : result.output;
@@ -878,6 +1002,7 @@
         panel.querySelector(".workflow-limit")?.remove();
         panel.append(el("p", "workflow-limit muted", "The answer reached an output limit."));
       }
+      if (task.status !== "running") approval.querySelector(".workflow-revision")?.remove();
       stop.hidden = !active(task.status);
       stop.disabled = task.status === "stopping";
       if (task.source && !panel.querySelector(".workflow-source")) panel.append(button("Open source conversation",
