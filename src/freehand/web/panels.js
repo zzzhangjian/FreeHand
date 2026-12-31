@@ -294,7 +294,7 @@
     location.append(machine, folder, branchChip);
     $("composer").after(location);
     const refreshFolder = () => {
-      const cwd = view.state?.cwd || place();
+      const cwd = view.state?.cwd || view.going?.cwd || view.cwd;
       folder.hidden = !cwd;
       folder.title = cwd || "";
       folder.replaceChildren(icon("folder"), el("span", "raw", cwd ? baseName(cwd) : ""));

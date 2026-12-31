@@ -1311,8 +1311,8 @@
     return { container, read, refresh };
   }
 
-  async function templateDraft(project, source, reference, selection = "", revision = null) {
-    const key = draftKey(project, source);
+  async function templateDraft(project, source, reference, selection = "", revision = null, composerKey = "") {
+    const key = composerKey || draftKey(project, source);
     const previous = revision || recall(key, {}) || {};
     const initial = { ...previous, id: previous.id || crypto.randomUUID(), goal: previous.goal || "",
       materials: previous.materials ?? selection };
@@ -1357,6 +1357,7 @@
         keep(key, { ...initial, goal: goal.value, materials: materials.value, template: null });
         done("single");
       }), button("Choose a project", () => { remember(); done("project"); }));
+      if (composerKey) actions.replaceChildren(save);
       form.append(field("Task goal", goal), field("Materials", materials));
       {
         const level = el("select");
@@ -1433,7 +1434,10 @@
         el("p", "muted raw", localized(plan, "example")), form);
       remember();
     }, "workflow-dialog");
-    if (next?.id) void show(next.id);
+    if (next?.id) {
+      if (composerKey) return next;
+      void show(next.id);
+    }
     if (next === "single") await draft(project, source);
     if (next === "project") {
       const target = await chooseTemplateProject(project);
@@ -1803,6 +1807,7 @@
     panel.append(context, heading, actions, status, goal, materials, approval, nodes, toolStatus,
       delegated, out, usage);
     taskView.replaceChildren(panel);
+    taskView.scrollTop = 0;
     taskView.hidden = false;
     main.classList.add("workflow-open");
     heading.focus({ preventScroll: true });
@@ -2226,6 +2231,10 @@
           toast(tr("Template library") + " · " + result.name);
         }, id));
       }
+      if (!task.workflow && task.status === "completed" && task.result.output
+          && (task.executor === "model" || external.includes(task.executor)) && !panel.querySelector(".task-reply")) {
+        panel.append(replyForm(task));
+      }
       runControls(task);
       stop.hidden = !active(task.status);
       stop.disabled = task.status === "stopping";
@@ -2324,7 +2333,248 @@
     $("inbox").after(bots);
     refreshBots();
   }
+  function taskLocation(project, source) {
+    return { source, ...(project ? { cwd: project } : { no_project: true }) };
+  }
+
+  // Reuse the task ID after a lost response, but never for an edited request.
+  function taskSender() {
+    let last, id;
+    return async body => {
+      const signature = JSON.stringify(body);
+      if (signature !== last) {
+        last = signature;
+        id = crypto.randomUUID();
+      }
+      const task = await api("/api/tasks", { ...body, id });
+      last = null;
+      pollOverview(true);
+      return task;
+    };
+  }
+
+  function replyForm(task) {
+    const form = el("form", "workflow-form task-reply");
+    const question = el("textarea");
+    question.rows = 2;
+    question.placeholder = tr("Ask a follow-up");
+    question.setAttribute("aria-label", question.placeholder);
+    question.maxLength = 32000;
+    const previous = [task.materials, "User: " + task.goal, "Assistant: " + task.result.output]
+      .filter(Boolean).join("\n\n");
+    const preview = el("details"), history = el("pre", "workflow-preview-text raw");
+    preview.append(el("summary", "", tr("Previous messages sent with this question")), history);
+    const warning = el("p", "muted", tr("Only the most recent text will be sent."));
+    const send = el("button", "btn ink", tr("Send"));
+    send.type = "submit";
+    const error = el("p", "workflow-error");
+    const key = "workfreehand.reply:" + task.id;
+    question.value = recall(key, "") || "";
+    function update() {
+      const available = Math.max(0, 32000 - question.value.trim().length - "\n\nMaterials:\n".length);
+      history.textContent = previous.slice(Math.max(0, previous.length - available));
+      warning.hidden = previous.length <= available;
+      send.disabled = !question.value.trim() || !available;
+    }
+    update();
+    question.addEventListener("input", () => { keep(key, question.value); update(); });
+    question.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.shiftKey && !composing(event)) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
+    const submit = taskSender();
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (send.disabled) return;
+      send.disabled = question.disabled = true;
+      try {
+        const next = await submit({ ...taskLocation(task.project, task.source), goal: question.value.trim(),
+          executor: task.executor, model: task.model, connection: task.connection, materials: history.textContent });
+        keep(key, null);
+        if (form.isConnected) void show(next.id);
+      } catch (failure) {
+        error.textContent = failure.message;
+        send.disabled = question.disabled = false;
+      }
+    });
+    form.append(preview, warning, question, error, send);
+    return form;
+  }
+
+  function taskComposer() {
+    const row = el("div", "execution-picker");
+    const mode = el("select"), target = el("select"), model = el("input", "raw");
+    const hint = el("span", "muted");
+    const loadAgain = button("↻", () => refresh(true), "icon");
+    const create = taskSender();
+    const choices = new Map();
+    const project = () => view.session ? view.state?.project ?? null : place() ?? null;
+    const scope = () => JSON.stringify([project(), view.session]);
+    let current, generation = 0, catalog = [], profiles = [], loading = false;
+    const active = () => !row.hidden && (mode.value !== "agent" || target.value !== "freehand");
+    row.append(mode, target, model, hint, loadAgain);
+    row.hidden = true;
+    $("input-wrap").before(row);
+    model.maxLength = 1000;
+    function labels() {
+      mode.setAttribute("aria-label", tr("Execution mode"));
+      const selected = mode.value || "agent";
+      mode.replaceChildren(new Option(tr("Model"), "model"), new Option(tr("Agent"), "agent"),
+        new Option(tr("Workflow"), "workflow"));
+      mode.value = selected;
+      loadAgain.title = tr("Refresh");
+      loadAgain.setAttribute("aria-label", loadAgain.title);
+      model.setAttribute("aria-label", tr("Model"));
+    }
+    labels();
+    function display() {
+      const local = mode.value === "model", workflow = mode.value === "workflow";
+      $("composer").classList.toggle("task-mode", active());
+      $("composer").classList.toggle("external-mode", active() && !local);
+      target.setAttribute("aria-label", tr(local ? "Connection" : workflow ? "Workflow" : "Agent"));
+      model.hidden = workflow || !active() || !target.value;
+      model.placeholder = tr(local ? "Model" : "Use the CLI default");
+      hint.textContent = tr(loading ? "Loading…" : local ? "Text only" : workflow ? "Review plan"
+        : active() ? "Read-only agent" : "");
+      hint.hidden = !hint.textContent;
+      loadAgain.hidden = !active() || loading;
+    }
+    function selectTarget() {
+      model.value = mode.value === "model" ? profiles.find(p => p.id === target.value)?.model || ""
+        : defaultFor(target.value);
+      display();
+    }
+    async function refresh(restore = false) {
+      const version = ++generation;
+      const choice = restore && choices.get(current);
+      const saved = choice?.target || "";
+      const value = choice?.model || "";
+      const agent = mode.value === "agent";
+      target.replaceChildren();
+      if (agent) {
+        for (const id of botIds) target.append(new Option(executors[id], id));
+        target.value = saved || "freehand";
+      }
+      model.value = value;
+      loading = target.disabled = model.disabled = true;
+      display();
+      try {
+        if (mode.value === "workflow") {
+          const result = await api("/api/workflow-templates");
+          const query = project() ? "?" + new URLSearchParams({ cwd: project() }) : "";
+          const savedFlows = supportsM4() ? await api(savedPath + query) : { templates: [] };
+          if (generation !== version) return;
+          const favorites = recall(favoritesKey, []);
+          catalog = [...savedFlows.templates, ...result.templates];
+          if (Array.isArray(favorites)) catalog.sort((a, b) => +favorites.includes(b.id) - +favorites.includes(a.id));
+          target.append(new Option(tr("Select a workflow"), ""));
+          for (const item of catalog) target.append(new Option(localized(item, "name") || item.name, item.id));
+          target.value = saved;
+        } else {
+          const caps = await api("/api/task-executors");
+          if (generation !== version) return;
+          if (agent) {
+            for (const option of target.options) {
+              if (option.value === "freehand") continue;
+              if (!caps.tools.some(t => t.id === option.value && t.execution === "read_only")) {
+                option.disabled = true;
+                option.text += " · " + tr("Unavailable");
+              }
+            }
+          } else {
+            profiles = caps.connections.filter(p => p.supported);
+            selectConnection(target, profiles, saved, caps.active_connection);
+            if (!profiles.length && !saved) target.append(new Option(tr("Unavailable"), ""));
+          }
+        }
+        selectTarget();
+        if (saved && target.value === saved) model.value = value;
+      } catch (failure) {
+        if (version === generation) {
+          if (agent) {
+            for (const option of target.options) option.disabled = option.value !== "freehand";
+          }
+          notice(failure.message);
+        }
+      } finally {
+        if (version === generation) {
+          loading = target.disabled = model.disabled = false;
+          display();
+        }
+      }
+    }
+    function rememberChoice() {
+      choices.set(current, { mode: mode.value, target: target.value, model: model.value });
+    }
+    mode.onchange = () => {
+      choices.set(current, { mode: mode.value });
+      void refresh();
+    };
+    target.onchange = () => {
+      selectTarget();
+      rememberChoice();
+    };
+    model.oninput = rememberChoice;
+    addEventListener("freehand-language", () => {
+      labels();
+      if (!row.hidden) void refresh(true);
+    });
+    function sync() {
+      row.hidden = !enabled();
+      if (row.hidden) {
+        ++generation;
+        current = null;
+        display();
+      } else if (current !== scope()) {
+        current = scope();
+        mode.value = choices.get(current)?.mode || "agent";
+        void refresh(true);
+      }
+    }
+    async function submit(text) {
+      if (view.images.length || view.files.length) {
+        return notice(tr("Remove attachments or switch to Freehand."));
+      }
+      if (view.overview?.workflow_error) return notice(compatibility());
+      if (loading) return notice(tr("Loading…"));
+      if (!target.value || target.selectedOptions[0]?.disabled) {
+        if (mode.value === "model" && !profiles.length) return openSettings("account");
+        return notice(tr(mode.value === "workflow" ? "Select a workflow" : "Unavailable"));
+      }
+      const source = view.session, folder = project(), original = input.value, location = scope();
+      view.sending = true;
+      try {
+        let task;
+        if (mode.value === "workflow") {
+          const item = catalog.find(t => t.id === target.value);
+          const ref = item.preset ? { template: item.preset.template, version: item.preset.version,
+            tree: item.preset.tree } : templateRef(item);
+          const cwd = folder || await chooseTemplateProject();
+          if (!cwd || scope() !== location) return;
+          const key = draftKey(cwd, source) + ":composer:" + item.id;
+          const saved = recall(key, null);
+          const initial = saved?.composerGoal === text ? saved : { ...item.preset, goal: text, composerGoal: text };
+          task = await templateDraft(cwd, folder ? source : null, ref, "", initial, key);
+        } else {
+          const local = mode.value === "model";
+          if (local && !model.value.trim()) return model.focus();
+          task = await create({ ...taskLocation(folder, source), goal: text, model: model.value.trim(),
+            executor: local ? "model" : target.value, connection: local ? target.value : null });
+        }
+        if (!task || scope() !== location || currentTask) return;
+        if (original === input.value) { setInput(""); grow(); }
+        void show(task.id);
+      } catch (failure) { notice(failure.message); }
+      finally { view.sending = false; }
+    }
+    return { sync, active, submit };
+  }
+
+  const composer = taskComposer();
   const controls = () => {
+    composer.sync();
     bots.hidden = !enabled();
     if (desktop) {
       $("new-conversation").hidden = !enabled();
@@ -2347,7 +2597,7 @@
       || !group(view.state?.project).items.some((task) => task.source === view.session);
   };
   addEventListener("freehand-state", controls);
-  window.freehandTasks = { enabled, newMenu, projectStatus, runningOnly, forProject, groupRows, appendHistory,
+  window.freehandTasks = { enabled, composer, newMenu, projectStatus, runningOnly, forProject, groupRows, appendHistory,
     searchRows, controls, close, pendingTasks, reviewRows, templateLibrary, applyTemplate, agentSettings };
   controls();
 })();

@@ -226,3 +226,34 @@ dialog.workflow-designer[open] {
   .run-canvas path[data-status=running] { stroke-dasharray: 5 4; animation: run-flow 1s linear infinite; }
 }
 @keyframes run-flow { to { stroke-dashoffset: -18; } }
+
+.execution-picker {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 0 6px 8px 0;
+  font-size: var(--text-s);
+}
+.execution-picker[hidden], .desktop #composer.task-mode .bar #model { display: none; }
+.execution-picker :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ink);
+  background: var(--fill);
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+  padding: 5px 7px;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.execution-picker select { cursor: pointer; max-width: 46%; }
+.execution-picker select:first-child { color: var(--accent); background: var(--workspace-selection); }
+.execution-picker input { flex: 1 1 115px; width: 115px; }
+.execution-picker .icon { width: 24px; height: 24px; }
+.task-reply { border-top: 1px solid var(--hair); padding-top: 12px; }
+.task-reply textarea { min-height: 62px; }
+.task-reply > button { justify-self: end; }
+
+.desktop main:has(#composer.external-mode) .welcome:has(.setup) { display: none; }
+.desktop #composer.task-mode #attach { display: none; }

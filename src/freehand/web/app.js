@@ -5674,6 +5674,7 @@ async function send(mode = "steer") {
   backlog.at = -1;
   notice("");
   hidePopup();
+  if (window.freehandTasks?.composer.active()) return window.freehandTasks.composer.submit(text);
   if (text.startsWith("!")) return runShell(text);
   if (input.value.startsWith("/")) {                 // " /like this" goes to the model as it is
     const ran = runCommand(text);

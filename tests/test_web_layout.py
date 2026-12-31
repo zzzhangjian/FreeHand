@@ -117,6 +117,7 @@ def test_desktop_sidebar_compact_width_and_task_menu(client, chrome_page):
     assert page.eval("""[...document.querySelectorAll('#side .primary-nav, #sessions, #side .brand')]
         .every(el => el.scrollWidth <= el.clientWidth)""")
     click_control(page, "#new-conversation")
+    page.wait_for("document.querySelector('.pop')?.innerText.includes('新建任务')")
     menu_item(page, "新建任务")
     page.wait_for("dialog.open && Boolean(document.querySelector('.workflow-form textarea'))")
     assert not page.exceptions
@@ -1871,3 +1872,75 @@ def test_desktop_task_deleted_connection_requires_explicit_replacement(client, c
     page.eval("destination().value = 'new'; destination().dispatchEvent(new Event('change', {bubbles:true}))")
     assert page.eval("!submitTask().disabled")
     assert not page.exceptions
+
+
+def start_picker(page, client, mode):
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform:'darwin'};"})
+    start(page, client, wb.create(client))
+    page.wait_for("document.querySelector('.execution-picker')?.checkVisibility()")
+    page.eval("""freehandLanguage('en');
+        const [modePicker, targetPicker] = document.querySelectorAll('.execution-picker select');
+        modePicker.value = """ + json.dumps(mode) + """;
+        modePicker.dispatchEvent(new Event('change'))""")
+    page.wait_for("!targetPicker.disabled")
+
+
+def test_composer_external_followup_without_model(client, chrome_page, monkeypatch, tmp_path):
+    from freehand import workflows
+    from test_workflows import fake_cli
+
+    fake_cli(monkeypatch, tmp_path, """
+import json, sys
+text = sys.stdin.read()
+assert sys.argv[1:] == ['pi', 'fixture/model']
+if text == 'first question':
+    answer = 'first answer'
+else:
+    assert text.startswith('second question') and 'first question' in text and 'first answer' in text
+    answer = 'second answer'
+print(json.dumps({'type': 'agent_end', 'messages': [
+    {'role': 'assistant', 'content': [{'type': 'text', 'text': answer}], 'stopReason': 'stop'}
+]}))
+""")
+    monkeypatch.setattr(workflows, "agent_binary", lambda name: "pi" if name == "pi" else None)
+    page = chrome_page
+    start_picker(page, client, "agent")
+    page.eval("view.overview.ready = false; clearSession()")
+    page.wait_for("!view.session && !targetPicker.disabled && Boolean(targetPicker.querySelector('option[value=pi]'))")
+    page.eval("""targetPicker.value = 'pi';
+        targetPicker.dispatchEvent(new Event('change'));
+        document.querySelector('.execution-picker input').value = 'fixture/model';
+        setInput('first question'); grow(); $('composer').requestSubmit()""")
+    page.wait_for("Boolean(document.querySelector('.task-reply textarea'))")
+    assert not page.eval("dialog.open")
+    page.eval("""const reply = document.querySelector('.task-reply textarea');
+        reply.value = 'second question'; reply.dispatchEvent(new Event('input')); reply.form.requestSubmit()""")
+    page.wait_for("document.querySelector('.workflow-output')?.textContent === 'second answer'")
+    assert not page.exceptions
+
+
+def test_composer_model_and_workflow(client, chrome_page):
+    from fakes import FakeResponses, say
+
+    fake = FakeResponses([[say("Text reply")]])
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none",
+                                "model": "gpt-test"})
+        page = chrome_page
+        session.set_trust(client.hub.cwd, False)
+        start_picker(page, client, "model")
+        page.eval("setInput('Only text'); grow(); $('composer').requestSubmit()")
+        page.wait_for("document.querySelector('.workflow-output')?.textContent === 'Text reply'")
+        assert fake.requests[0]["tools"] == []
+        page.eval("""freehandTasks.close(); modePicker.value = 'workflow';
+            modePicker.dispatchEvent(new Event('change'))""")
+        page.wait_for("!targetPicker.disabled && Boolean(targetPicker.querySelector('option[value=task-division]'))")
+        page.eval("""targetPicker.value = 'task-division'; targetPicker.dispatchEvent(new Event('change'));
+            setInput('Plan my project'); grow(); $('composer').requestSubmit()""")
+        page.wait_for("dialog.open && dialog.querySelector('textarea')?.value === 'Plan my project'")
+        page.eval("[...dialog.querySelectorAll('button')].find(b => b.textContent === 'Run workflow').click()")
+        page.wait_for("Boolean(document.querySelector('.workflow-approval button'))")
+        assert len(fake.requests) == 1
+        assert not page.exceptions
+    finally:
+        fake.close()
