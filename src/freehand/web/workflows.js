@@ -1480,8 +1480,27 @@
   const related = button("Related tasks", () => history(view.state?.project ?? null, view.session),
     "chip workflow-related");
   $("attach").after(fromChat, related);
+  const meter = button("", () => showContext(), "icon chat-context");
+  if (desktop) {
+    fromChat.classList.replace("chip", "icon");
+    fromChat.replaceChildren(icon("taskShield"));
+    meter.hidden = true;
+    $("send").before(meter);
+  }
   const controls = () => {
     fromChat.hidden = !enabled();
+    if (desktop) {
+      fromChat.title = tr("New task");
+      fromChat.setAttribute("aria-label", fromChat.title);
+      const st = view.state;
+      meter.hidden = !view.session || !st?.context_window;
+      if (!meter.hidden) {
+        const used = Math.min(100, Math.round(100 * (st.context_tokens || 0) / st.context_window));
+        meter.style.setProperty("--used", used + "%");
+        meter.title = tr("Context") + " · " + used + "%";
+        meter.setAttribute("aria-label", meter.title);
+      }
+    }
     related.hidden = !enabled() || !view.session
       || !group(view.state?.project).items.some((task) => task.source === view.session);
   };

@@ -10,6 +10,7 @@ const el = (tag, cls, text) => {
   return node;
 };
 const ICONS = {
+  taskShield: "M12 2l8 4v6q0 6-8 10-8-4-8-10V6zM12 8v4m0 4v.1",
   filter: "M3 6h18M6 12h12M9 18h6",
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
@@ -3652,7 +3653,12 @@ function drawModel() {
   chip.append(icon("down"));
   // whose plan or key the open conversation uses (or a new one would), beside Settings where it is changed
   drawService(from.service || "");
-  chip.hidden = !from.model;
+  chip.hidden = !desktop && !from.model;
+  chip.classList.toggle("needs-model", !from.model);
+  if (desktop && !from.model) {
+    chip.replaceChildren(el("span", "name", "Models"), icon("down"));
+    chip.title = "Models";
+  }
 }
 
 function hint() {
@@ -3664,6 +3670,10 @@ function hint() {
     : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
       : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
   $("hint").replaceChildren(el("span", "", left));
+  if (desktop) {
+    $("hint").hidden = !busy && !view.state?.elsewhere;
+    $("input").title = left;
+  }
 }
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------
@@ -7792,7 +7802,10 @@ $("service").addEventListener("click", () => openSettings("usage"));
 for (const kind of ["mouseenter", "focus"]) {
   $("service").addEventListener(kind, () => drawService(serviceLimits.name || "", true));
 }
-$("model").addEventListener("click", () => pickModelAndEffort());
+$("model").addEventListener("click", () => {
+  if (desktop && $("model").classList.contains("needs-model")) openSettings("account");
+  else pickModelAndEffort();
+});
 $("drawer-close").addEventListener("click", closeDrawer);
 $("latest").addEventListener("click", () => {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { toBottom(); return; }

@@ -69,3 +69,23 @@
   .desktop #app.drawer .resize-side { display: block; }
   .desktop.mac #app.drawer:not(.noside) #head { padding-left: 24px; }
 }
+
+.desktop #composer { padding: 13px 6px 6px 16px; border-radius: 15px; box-shadow: 0 1px 3px #0001; }
+.desktop #composer .bar { align-items: center; gap: 2px; }
+.desktop #composer .bar > .icon { flex: none; margin: 0; color: var(--muted); }
+.desktop #composer .bar #model { margin: 0 4px; gap: 8px; font-size: 12px; }
+.desktop #send { width: 32px; height: 32px; flex: none; margin-left: 6px; border-radius: 50%;
+  color: var(--raised); background: var(--ink); }
+.desktop #send.empty { opacity: .72; }
+.desktop .chat-context::before { content: ""; width: 16px; height: 16px; border-radius: 50%;
+  background: conic-gradient(currentColor var(--used), var(--edge) 0);
+  mask: radial-gradient(circle, transparent 5.5px, black 6px); }
+.chat-location { display: flex; align-items: center; gap: 12px; padding: 7px 12px 0;
+  color: var(--muted); font-size: 11px; }
+.chat-location > span, .chat-location .branch { display: inline-flex; align-items: center; gap: 4px;
+  min-width: 0; color: inherit; font: inherit; padding: 0; }
+.chat-location .raw { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-location .i { flex: none; width: 13px; height: 13px; }
+.chat-location .branch { font-family: var(--mono); }
+.chat-location .branch:hover { color: var(--ink); }
+.chat-location .branch .i:last-child { display: none; }

@@ -91,6 +91,10 @@ def test_desktop_task_from_conversation_can_be_reopened_from_its_project(client,
     start(page, client, sid)
     page.eval("freehandLanguage('en')")
     page.wait_for("document.querySelector('.workflow-from-chat')?.checkVisibility()")
+    assert page.eval("""document.querySelector('.workflow-from-chat svg') &&
+        document.querySelector('.chat-location .branch') &&
+        document.querySelector('.chat-location').innerText.includes('Mac') &&
+        !$('hint').checkVisibility() && getComputedStyle($('send')).borderRadius === '50%'""")
     page.eval("document.querySelector('.workflow-from-chat').click()")
     page.wait_for("Boolean(document.querySelector('.workflow-form textarea'))")
     page.eval("""const form = document.querySelector('form.workflow-form');

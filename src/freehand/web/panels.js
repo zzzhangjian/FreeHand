@@ -286,7 +286,22 @@
   // ---- the branch, under the message --------------------------------------------------------------------------------
   const branchChip = button("chip branch", "");
   branchChip.setAttribute("aria-haspopup", "dialog");
-  $("attach").after(branchChip);
+  if (desktop) {
+    const location = el("div", "chat-location");
+    const machine = el("span"), folder = el("span");
+    const platform = { darwin: "Mac", win32: "Windows", linux: "Linux" }[desktop.platform];
+    machine.append(icon("monitor"), platform || tr("Local"));
+    location.append(machine, folder, branchChip);
+    $("composer").after(location);
+    const refreshFolder = () => {
+      const cwd = view.state?.cwd || place();
+      folder.hidden = !cwd;
+      folder.title = cwd || "";
+      folder.replaceChildren(icon("folder"), el("span", "raw", cwd ? baseName(cwd) : ""));
+    };
+    refreshFolder();
+    addEventListener("freehand-state", refreshFolder);
+  } else $("attach").after(branchChip);
   function drawBranch() {
     const s = summary;
     const next = view.session ? null : view.nextWorktree;
