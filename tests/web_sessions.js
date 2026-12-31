@@ -99,6 +99,7 @@ function browser(render = false) {
 const cases = {
   async status_order() {
     const context = vm.createContext({
+      window: {},
       localStorage: { getItem() { return null; }, setItem() {} },
       view: { session: null }, document: { hidden: false }, queueMicrotask, keep() {},
       drafts: { draft: "unfinished", working2: "next turn", fresh: "follow up", spaces: "   " },
