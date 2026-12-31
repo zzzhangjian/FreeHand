@@ -13,7 +13,7 @@ import time
 from typing import Any
 import uuid
 
-from freehand import connections, session, workflow_recovery, workflow_templates
+from freehand import connections, session, workflow_edits, workflow_recovery, workflow_templates
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled
 from freehand.workflow_executors import (CLI_VERSION, CommandTask, EXTERNAL, FreehandTask, LABELS, OUTPUT_LIMIT,
@@ -218,6 +218,7 @@ class Tasks:
         self.path = auth.home() / "workflows.sqlite3"
         self.owner = uuid.uuid4().hex
         self.lock = threading.RLock()
+        self.edit_previews = {}
         self.running: dict[str, tuple[threading.Event, DirectModel | FreehandTask | CommandTask | PlanRun | None]] = {}
 
     @contextmanager
@@ -242,6 +243,8 @@ class Tasks:
                     task TEXT PRIMARY KEY, root TEXT NOT NULL, previous TEXT, pid INTEGER)""")
                 db.execute("CREATE INDEX IF NOT EXISTS workflow_root ON workflow_runs(root)")
                 db.execute("CREATE INDEX IF NOT EXISTS workflow_previous ON workflow_runs(previous)")
+                db.execute("""CREATE TABLE IF NOT EXISTS edit_decisions (
+                    task TEXT, path TEXT, decision TEXT, decided REAL, PRIMARY KEY(task, path))""")
                 db.execute("""CREATE TABLE IF NOT EXISTS task_cards (
                     task TEXT PRIMARY KEY, expanded INTEGER NOT NULL)""")
                 db.execute("""CREATE TABLE IF NOT EXISTS native_turns (
@@ -434,6 +437,51 @@ class Tasks:
             return self.saved_view(db.execute("SELECT * FROM workflow_presets WHERE id=? AND revision=?",
                                               (key, revision)).fetchone())
 
+    def edits(self, tid, body):
+        action = body.get("action")
+        if action not in ("preview", "apply", "reject"):
+            raise TaskError("Choose a review action.")
+        with self.lock, self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
+            if not row or row["status"] != "completed" or not json.loads(row["input"]).get("propose_edits"):
+                raise TaskError("This task cannot edit files.", 409)
+            root = row["project"]
+            workflow_edits.trusted(root)
+            result = json.loads(row["result"])
+            if result.get("truncated") or result.get("incomplete"):
+                raise TaskError("Cannot apply incomplete output.", 409)
+            edits = workflow_edits.parse(result["output"])
+            decided = dict(db.execute("SELECT path, decision FROM edit_decisions WHERE task=?", (tid,)))
+            if action == "preview":
+                files = []
+                for edit in edits:
+                    path = edit["path"]
+                    if path in decided:
+                        files.append({"path": path, "decision": decided[path]})
+                        continue
+                    try:
+                        item = workflow_edits.review(root, edit)
+                    except TaskError as error:
+                        files.append({"path": path, "error": str(error)})
+                        continue
+                    token = uuid.uuid4().hex
+                    if len(self.edit_previews) >= 512:
+                        self.edit_previews.pop(next(iter(self.edit_previews)))
+                    self.edit_previews[token] = (tid, path, item.pop("version"), time.monotonic())
+                    files.append({**item, "token": token})
+                return {"files": files}
+            token = body.get("token")
+            preview = self.edit_previews.pop(token, None) if isinstance(token, str) else None
+            if not preview or preview[0] != tid or time.monotonic() - preview[3] > 600 or preview[1] in decided:
+                raise TaskError("Preview the change again.", 409)
+            _, path, version, _ = preview
+            if action == "apply":
+                edit = next(item for item in edits if item["path"] == path)
+                workflow_edits.review(root, edit, version)
+            db.execute("INSERT INTO edit_decisions VALUES (?, ?, ?, ?)", (tid, path, action, time.time()))
+            return {"decision": action}
+
     def cards(self, cwd, source):
         with self.connect() as db:
             rows = db.execute("""SELECT id, expanded FROM tasks JOIN task_cards ON task = id
@@ -545,6 +593,11 @@ class Tasks:
                 raise TaskError("Choose an approval level.")
         elif {"approval", "bindings", "coordinate", "limits", "delegates", "routing"} & body.keys():
             raise TaskError("Approval levels require a supported workflow.", 409)
+        if body.get("propose_edits"):
+            if executor not in EXTERNAL or plan or body["propose_edits"] is not True:
+                raise TaskError("Choose an external agent for project edits.", 409)
+            workflow_edits.trusted(cwd)
+            data["propose_edits"] = True
         if body.get("native") or "native_parent" in body:
             if body.get("native") is not True or executor not in EXTERNAL or plan:
                 raise TaskError("Native sessions require an external agent.", 409)

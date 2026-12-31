@@ -279,3 +279,10 @@ main:has(.task-feed:not(:empty)) #dock { margin-bottom: 0; }
 .execution-picker .native-session input, .workflow-form .native-session input {
   flex: none; width: auto; margin: 0; accent-color: var(--accent);
 }
+.edit-instruction {
+  flex-basis: 100%; color: var(--muted); font-size: var(--text-xs); margin: 0; overflow-wrap: anywhere;
+}
+.edit-review { min-width: 0; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.edit-review > button { justify-self: start; }
+.edit-add { color: var(--green); }
+.edit-remove { color: var(--red); }

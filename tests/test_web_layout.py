@@ -2047,3 +2047,43 @@ print(json.dumps(dict(type='agent_end', messages=[msg])))
     assert page.eval("document.querySelectorAll('.task-card').length === 1")
     assert not page.eval("document.querySelector('.task-card').open")
     assert not page.exceptions
+
+
+def test_composer_project_edit_review(client, chrome_page, monkeypatch, tmp_path):
+    from freehand import workflow_edits, workflows
+    from test_workflows import fake_cli
+
+    if not workflow_edits.SUPPORTED:
+        pytest.skip("requires directory descriptors")
+    file = client.hub.cwd / "example.txt"
+    file.write_text("before")
+    session.set_trust(client.hub.cwd, True)
+    fake_cli(monkeypatch, tmp_path, """
+import json, sys
+assert 'JSON' in sys.stdin.read()
+changes = [dict(path="example.txt", old="before", new="after")]
+msg = dict(role="assistant", content=[dict(type="text", text=json.dumps(changes))], stopReason="stop")
+print(json.dumps(dict(type="agent_end", messages=[msg])))
+""")
+    monkeypatch.setattr(workflows, "agent_binary", lambda name: "pi" if name == "pi" else None)
+    page = chrome_page
+    start_picker(page, client, "agent")
+    page.eval("""targetPicker.value = 'pi'; targetPicker.dispatchEvent(new Event('change'));
+        const access = document.querySelector('.edit-permission')""")
+    assert page.eval("access.checkVisibility() && access.value === 'read'")
+    page.eval("""access.value = 'propose'; access.dispatchEvent(new Event('change'));
+        setInput('Edit example'); grow(); $('composer').requestSubmit()""")
+    page.wait_for("Boolean(document.querySelector('.edit-preview'))")
+    assert page.eval("access.value === 'read'")
+    page.eval("document.querySelector('.edit-preview').click()")
+    page.wait_for("document.querySelector('.edit-add')?.textContent.includes('after')")
+    page.eval("document.querySelector('.edit-apply').click()")
+    page.wait_for("dialog.open")
+    page.eval("dialog.querySelector('.row button').click()")
+    assert file.read_text() == "before"
+    page.eval("document.querySelector('.edit-apply').click()")
+    page.wait_for("dialog.open")
+    page.eval("dialog.querySelector('.row .danger').click()")
+    page.wait_for("document.querySelector('.edit-review').innerText.includes('Applied')")
+    assert file.read_text() == "after"
+    assert not page.exceptions

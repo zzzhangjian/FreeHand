@@ -1826,6 +1826,56 @@
     for (const [id, expanded] of thread) mountCard(id, expanded);
   }
 
+  function editReview(task) {
+    const section = el("section", "workflow-panel edit-review");
+    const list = el("div", "workflow-panel"), error = el("p", "workflow-error");
+    const request = body => api("/api/tasks/" + task.id + "/edits", body);
+    const preview = button(tr("Preview changes"), async () => {
+      preview.disabled = true;
+      error.textContent = "";
+      list.replaceChildren();
+      try {
+        const { files } = await request({ action: "preview" });
+        for (const file of files) {
+          const item = el("div", "workflow-template");
+          item.append(el("strong", "raw", file.path + (file.line ? " · L" + file.line : "")));
+          const state = el("p", "muted");
+          const result = decision => {
+            state.textContent = tr(decision === "apply" ? "Applied" : "Rejected");
+            item.replaceChildren(el("strong", "raw", file.path), state);
+          };
+          if (file.error) item.append(el("p", "workflow-error", file.error));
+          else if (file.decision) result(file.decision);
+          else {
+            const diff = el("pre", "workflow-preview-text raw");
+            for (const [prefix, text] of [["− ", file.old], ["+ ", file.new]]) {
+              if (text) diff.append(el("span", prefix === "+ " ? "edit-add" : "edit-remove",
+                text.split("\n").map(line => prefix + line).join("\n") + "\n"));
+            }
+            const controls = el("div", "workflow-actions");
+            const decide = async action => {
+              if (action === "apply" && !await confirmDialog(tr("Apply this change?"),
+                task.project + "/" + file.path, tr("Apply change"), { danger: true, extra: diff.cloneNode(true) })) {
+                return;
+              }
+              if (!item.isConnected) return;
+              controls.replaceChildren();
+              try { result((await request({ action, token: file.token })).decision); }
+              catch (failure) { state.textContent = failure.message; }
+            };
+            controls.append(button(tr("Apply change"), () => decide("apply"), "btn ink edit-apply"),
+              button(tr("Reject"), () => decide("reject"), "btn edit-reject"));
+            item.append(diff, controls, state);
+          }
+          list.append(item);
+        }
+      } catch (failure) { error.textContent = failure.message; }
+      finally { preview.disabled = false; }
+    }, "btn edit-preview");
+    section.append(el("strong", "raw", task.project), preview, error, list);
+    return section;
+  }
+
   async function show(id, card = null) {
     const selected = card ? null : ++showSequence;
     if (!card) {
@@ -2330,6 +2380,9 @@
           toast(tr("Template library") + " · " + result.name);
         }, id));
       }
+      if (task.propose_edits && task.status === "completed" && !panel.querySelector(".edit-review")) {
+        out.before(editReview(task));
+      }
       if (card && task.status === "completed" && task.result.output && !actions.querySelector(".card-context")) {
         actions.append(button(tr("Use as context"), () => {
           const quote = [task.goal, task.result.output].join("\n\n").split("\n").map(line => "> " + line).join("\n");
@@ -2541,7 +2594,18 @@
     native.type = "checkbox";
     persist.append(native, tr("Save native session"));
     persist.title = tr("The CLI stores this conversation locally for follow-ups.");
-    row.append(mode, target, model, hint, persist, loadAgain);
+    const permission = el("select", "edit-permission");
+    permission.setAttribute("aria-label", tr("Project access"));
+    permission.append(new Option(tr("Read only"), "read"), new Option(tr("Propose edits"), "propose"));
+    const instruction = el("p", "edit-instruction");
+    instruction.hidden = true;
+    permission.onchange = () => {
+      instruction.hidden = permission.hidden || permission.value !== "propose";
+      instruction.textContent = tr("Return only a JSON array of edits. One edit per file.")
+        + " " + tr("Use a unique original fragment or an empty old value for a new file.") +
+        ' [{"path":"src/example.py","old":"before","new":"after"}]';
+    };
+    row.append(mode, target, model, permission, hint, persist, loadAgain, instruction);
     row.hidden = true;
     $("input-wrap").before(row);
     model.maxLength = 1000;
@@ -2562,15 +2626,19 @@
       $("composer").classList.toggle("external-mode", active() && !local);
       target.setAttribute("aria-label", tr(local ? "Connection" : workflow ? "Workflow" : "Agent"));
       persist.hidden = !view.overview?.task_cards || !external.includes(target.value) || mode.value !== "agent";
+      permission.hidden = persist.hidden || !view.overview?.project_edits || !project();
+      if (permission.hidden) permission.value = "read";
+      permission.onchange();
       model.hidden = workflow || !active() || !target.value;
       model.placeholder = tr(local ? "Model" : "Use the CLI default");
       hint.textContent = tr(loading ? "Loading…" : local ? "Text only" : workflow ? "Review plan"
-        : active() ? "Read-only agent" : "");
+        : active() && permission.hidden ? "Read-only agent" : "");
       hint.hidden = !hint.textContent;
       loadAgain.hidden = !active() || loading;
     }
     function selectTarget() {
       native.checked = false;
+      permission.value = "read";
       model.value = mode.value === "model" ? profiles.find(p => p.id === target.value)?.model || ""
         : defaultFor(target.value);
       display();
@@ -2691,12 +2759,16 @@
         } else {
           const local = mode.value === "model";
           if (local && !model.value.trim()) return model.focus();
-          task = await create({ ...taskLocation(folder, source), goal: text, model: model.value.trim(),
-            inline: true, native: !persist.hidden && native.checked,
+          const propose = !permission.hidden && permission.value === "propose";
+          const goal = propose ? text + "\n\n" + instruction.textContent : text;
+          task = await create({ ...taskLocation(folder, source), goal, model: model.value.trim(),
+            propose_edits: propose, inline: true, native: !persist.hidden && native.checked,
             executor: local ? "model" : target.value, connection: local ? target.value : null });
         }
         if (!task || scope() !== location || currentTask) return;
         if (original === input.value) { setInput(""); grow(); }
+        permission.value = "read";
+        permission.onchange();
         appendCard(task.id);
       } catch (failure) { notice(failure.message); }
       finally { view.sending = false; }
