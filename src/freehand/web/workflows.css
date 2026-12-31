@@ -54,3 +54,10 @@
 @media (max-width: 480px) {
   .workflow-route { grid-template-columns: minmax(0, 1fr); }
 }
+.workflow-navigation { align-items: center; }
+.workflow-progress { flex: 1 1 80px; min-width: 60px; height: 8px; accent-color: var(--ink); }
+.workflow-jump {
+  max-width: 100%; padding: 5px; color: var(--ink); background: var(--raised); border: 1px solid var(--hair);
+}
+.workflow-review-nodes [data-status="failed"] > summary { color: var(--red); }
+.workflow-review-nodes [data-status="running"] { border-inline-start: 3px solid var(--ink); }

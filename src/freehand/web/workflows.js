@@ -613,6 +613,17 @@
     approval.hidden = true;
     const nodes = el("section", "workflow-review-nodes");
     const nodeRows = new Map();
+    const meter = el("progress", "workflow-progress"), count = el("span", "muted raw");
+    const jump = el("select", "workflow-jump");
+    jump.setAttribute("aria-label", tr("Review nodes"));
+    jump.addEventListener("change", () => {
+      const row = nodeRows.get(jump.value);
+      if (!row) return;
+      row.details.open = true;
+      row.title.focus({ preventScroll: true });
+      row.details.scrollIntoView({ block: "nearest" });
+      jump.value = "";
+    });
     const nodeStatus = { ...labels, pending: "Awaiting dependencies", blocked: "Blocked" };
     materials.hidden = true;
     materials.append(el("summary", "", "Materials"), materialText);
@@ -689,6 +700,20 @@
       materialText.textContent = task.materials || "";
       if (task.workflow && !nodeRows.size) {
         nodes.append(el("h2", "", tr("$1 levels · $2 nodes", task.depth, task.workflow.nodes.length)));
+        const toolbar = el("div", "workflow-actions workflow-navigation");
+        meter.max = task.workflow.nodes.length;
+        jump.append(new Option(tr("Review nodes"), ""));
+        const toggle = button("", () => {
+          const expand = [...nodeRows.values()].some((row) => !row.details.open);
+          for (const row of nodeRows.values()) row.details.open = expand;
+        });
+        const sync = () => {
+          const expand = [...nodeRows.values()].some((row) => !row.details.open);
+          toggle.textContent = (expand ? "＋ " : "− ") + tr("Details");
+          toggle.setAttribute("aria-expanded", String(!expand));
+        };
+        toolbar.append(meter, count, jump, toggle);
+        nodes.append(toolbar);
         for (const node of task.workflow.nodes) {
           const details = el("details", "workflow-template"), title = el("summary", "raw");
           const content = el("pre", "workflow-preview-text raw");
@@ -701,8 +726,12 @@
           if (task.bindings) details.append(el("p", "muted raw", routeLabel(task.bindings[node.id])));
           details.append(content);
           nodes.append(details);
-          nodeRows.set(node.id, { title, content, role, details, state: "pending" });
+          const option = new Option(role, node.id);
+          jump.append(option);
+          details.addEventListener("toggle", sync);
+          nodeRows.set(node.id, { title, content, role, details, option, state: "pending" });
         }
+        sync();
       }
       for (const evt of task.events) {
         if (evt.seq <= after) continue;
@@ -754,6 +783,17 @@
             || (task.status === "unconfirmed" && row.state === "running")) {
           row.title.textContent = row.role + " · " + tr(labels[task.status]);
         }
+      }
+      if (nodeRows.size) {
+        let done = 0;
+        for (const row of nodeRows.values()) {
+          row.option.textContent = row.title.textContent;
+          row.details.dataset.status = row.state;
+          if (row.state === "completed") done++;
+        }
+        meter.value = done;
+        count.textContent = done + " / " + nodeRows.size;
+        meter.setAttribute("aria-label", tr("Done") + " " + count.textContent);
       }
       out.textContent = task.result.output ?? text;
       if (task.result.error) usage.textContent = task.result.error;
