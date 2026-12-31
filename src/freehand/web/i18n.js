@@ -1667,6 +1667,8 @@
     "Revisions": "返工次数",
     "Maximum depth": "最大深度",
     "Node limit": "节点上限",
+    "Bots & Agents": "Bots 与智能体",
+    "Workflow lead": "工作流主执行者",
     "Run limits": "运行限制",
     "Cost unknown": "费用未知",
     "Allow one subtask with the same executor and permissions": "允许使用相同执行者和权限委派一个子任务",

@@ -7107,6 +7107,7 @@ const showContext = guard(async () => {
 // ---- settings -----------------------------------------------------------------------------------------------------
 const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
               ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
+              ["agents", "Bots & Agents"],
               ["workflows", "Workflows"], ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"],
               ["about", "About"]];
 const SETTINGS_GROUPS = { mcp: "Tools", usage: "Data", about: "Freehand" };
@@ -7119,6 +7120,7 @@ const SETTINGS_HEADS = {
   context: ["Context", "What happens when a long conversation outgrows the model's context window."],
   mcp: ["MCP servers", "Tools from MCP servers. The model reaches them from bash with freehand mcp."],
   skills: ["Skills", "Instructions you keep for particular kinds of task, read by the model when one matches."],
+  agents: ["Bots & Agents", ""],
   workflows: ["Workflows", ""],
   usage: ["Usage", "What your conversations cost, estimated from the tokens they used."],
   workspaces: ["Workspaces", "Folders Freehand made so a conversation could work apart from your checkout."],
@@ -7284,6 +7286,7 @@ async function openSettings(tab = null, adding = null) {
           if (alive()) draw();
         }});
       },
+      agents() { void window.freehandTasks.agentSettings(pane); },
       workflows() {
         void window.freehandTasks.templateLibrary(pane, (template) => done(template));
       },
@@ -7564,7 +7567,7 @@ async function openSettings(tab = null, adding = null) {
       }
     };
     for (const [id, label] of TABS) {
-      if (id === "workflows" && !window.freehandTasks?.enabled()) continue;
+      if (["agents", "workflows"].includes(id) && !window.freehandTasks?.enabled()) continue;
       if (SETTINGS_GROUPS[id]) nav.append(el("h3", "settings-group", SETTINGS_GROUPS[id]));
       const button = el("button", "", label);
       button.type = "button";

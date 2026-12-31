@@ -1914,6 +1914,8 @@ export default {
   "Revisions": "Số lần sửa",
   "Maximum depth": "Độ sâu tối đa",
   "Node limit": "Giới hạn nút",
+  "Bots & Agents": "Bots & Agents",
+  "Workflow lead": "Điều phối luồng",
   "Run limits": "Giới hạn chạy",
   "Cost unknown": "Chưa rõ chi phí",
   "Allow one subtask with the same executor and permissions":

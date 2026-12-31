@@ -1746,6 +1746,8 @@ export default {
   "Revisions": "수정 횟수",
   "Maximum depth": "최대 깊이",
   "Node limit": "노드 제한",
+  "Bots & Agents": "Bots & Agents",
+  "Workflow lead": "워크플로 리더",
   "Run limits": "실행 제한",
   "Cost unknown": "비용 알 수 없음",
   "Allow one subtask with the same executor and permissions": "동일한 실행자와 권한으로 하위 작업 하나 허용",

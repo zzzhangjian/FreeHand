@@ -1928,6 +1928,8 @@ export default {
   "Revisions": "Доработки",
   "Maximum depth": "Максимальная глубина",
   "Node limit": "Лимит узлов",
+  "Bots & Agents": "Bots & Agents",
+  "Workflow lead": "Ведущий процесса",
   "Run limits": "Ограничения запуска",
   "Cost unknown": "Стоимость неизвестна",
   "Allow one subtask with the same executor and permissions":

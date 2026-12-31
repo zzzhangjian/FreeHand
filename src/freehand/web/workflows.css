@@ -90,3 +90,17 @@
 .workflow-run-history { max-width: 100%; justify-self: start; font: inherit; padding: 6px; }
 .workflow-recovery[hidden] { display: none; }
 .workflow-recovery { align-items: center; overflow-wrap: anywhere; }
+
+.agent-settings .agent-default, .agent-settings .agent-grid {
+  display: grid; gap: 12px; align-items: center; grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.agent-settings .agent-default { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.4fr);
+  border-bottom: 1px solid var(--hair); padding-bottom: 10px; }
+.agent-settings label { color: var(--muted); font-size: var(--text-s); min-width: 0; }
+.agent-settings :is(input, select) { min-width: 0; width: 100%; color: var(--ink); }
+.agent-settings .workflow-probes:empty { display: none; }
+@media (max-width: 680px) {
+  .agent-settings .agent-default { grid-template-columns: 1fr auto; }
+  .agent-settings .agent-default label:last-child { grid-column: 1 / -1; }
+}
+.bots-header { display: flex; align-items: center; gap: 4px; }

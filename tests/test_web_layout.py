@@ -1486,3 +1486,40 @@ def test_desktop_conversation_tabs_and_bot_drafts(client, chrome_page):
             botField.dispatchEvent(new Event('input', {bubbles:true})); $('dialog').close()""")
         page.wait_for("!$('dialog').open")
     assert not page.exceptions
+
+
+def test_desktop_agent_settings_apply_to_bots_and_new_workflows(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(1440, 860)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('zh-CN')")
+    page.wait_for("document.querySelector('.bots-configure')?.checkVisibility()")
+    click_control(page, ".bots-configure")
+    page.wait_for("Boolean(document.querySelector('.agent-settings input[name=pi]'))")
+    page.eval("""(() => {
+        const form = document.querySelector('.agent-settings');
+        form.querySelector('.switch').click();
+        form.elements.pi.value = 'fixture/model';
+        form.elements.parallel.value = 1;
+        form.elements.lead.value = 'model';
+        form.requestSubmit();
+    })()""")
+    page.wait_for("document.querySelector('[data-bot=freehand]').hidden")
+    page.eval("dialog.close()")
+    click_control(page, "[data-bot=pi]")
+    page.wait_for("dialog.open && Boolean(dialog.querySelector('.workflow-form select'))")
+    assert page.eval("dialog.querySelector('.workflow-form input[placeholder]').value") == "fixture/model"
+    page.eval("dialog.close(); void openSettings('workflows')")
+    page.wait_for("document.querySelectorAll('.workflow-template').length === 8")
+    page.eval("document.querySelector('.workflow-template[data-template=code-review] button').click()")
+    page.wait_for("dialog.open && Boolean(dialog.querySelector('.workflow-plan-draft'))")
+    assert page.eval("dialog.querySelector('[name=parallel]').value") == "1"
+    assert page.eval("dialog.querySelector('[name=approval]').value") == "ask"
+    assert page.eval("dialog.querySelector('[name=lead]').value") == "model"
+    page.eval("dialog.close(); void openSettings('agents')")
+    page.wait_for("document.querySelector('.agent-settings input[name=pi]')?.value === 'fixture/model'")
+    page.eval("document.querySelector('.agent-settings .workflow-actions button[type=button]').click()")
+    page.wait_for("document.querySelector('.agent-settings input[name=pi]')?.value === ''")
+    assert page.eval("!document.querySelector('[data-bot=freehand]').hidden")
+    assert not page.exceptions

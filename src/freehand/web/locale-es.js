@@ -1946,6 +1946,8 @@ export default {
   "Revisions": "Revisiones",
   "Maximum depth": "Profundidad máxima",
   "Node limit": "Límite de nodos",
+  "Bots & Agents": "Bots & Agents",
+  "Workflow lead": "Coordinador del flujo",
   "Run limits": "Límites de ejecución",
   "Cost unknown": "Coste desconocido",
   "Allow one subtask with the same executor and permissions": "Permitir una subtarea con el mismo ejecutor y permisos",

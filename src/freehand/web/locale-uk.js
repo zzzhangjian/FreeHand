@@ -1933,6 +1933,8 @@ export default {
   "Revisions": "Доопрацювання",
   "Maximum depth": "Максимальна глибина",
   "Node limit": "Ліміт вузлів",
+  "Bots & Agents": "Bots & Agents",
+  "Workflow lead": "Керівник процесу",
   "Run limits": "Обмеження запуску",
   "Cost unknown": "Вартість невідома",
   "Allow one subtask with the same executor and permissions":

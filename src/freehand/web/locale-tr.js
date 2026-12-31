@@ -1920,6 +1920,8 @@ export default {
   "Revisions": "Düzeltmeler",
   "Maximum depth": "Maksimum derinlik",
   "Node limit": "Düğüm sınırı",
+  "Bots & Agents": "Bots & Agents",
+  "Workflow lead": "İş akışı lideri",
   "Run limits": "Çalışma sınırları",
   "Cost unknown": "Maliyet bilinmiyor",
   "Allow one subtask with the same executor and permissions": "Aynı yürütücü ve izinlerle bir alt göreve izin ver",

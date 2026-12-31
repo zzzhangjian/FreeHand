@@ -1742,6 +1742,8 @@ export default {
   "Revisions": "再作業回数",
   "Maximum depth": "最大深度",
   "Node limit": "ノード数上限",
+  "Bots & Agents": "Bots & Agents",
+  "Workflow lead": "ワークフローのリーダー",
   "Run limits": "実行制限",
   "Cost unknown": "費用不明",
   "Allow one subtask with the same executor and permissions": "同じ実行者と権限でサブタスクを 1 件許可",

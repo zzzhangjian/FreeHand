@@ -1934,6 +1934,8 @@ export default {
   "Revisions": "Poprawki",
   "Maximum depth": "Maksymalna głębokość",
   "Node limit": "Limit węzłów",
+  "Bots & Agents": "Bots & Agents",
+  "Workflow lead": "Koordynator przepływu",
   "Run limits": "Limity wykonania",
   "Cost unknown": "Koszt nieznany",
   "Allow one subtask with the same executor and permissions":

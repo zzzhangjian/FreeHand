@@ -1935,6 +1935,8 @@ export default {
   "Revisions": "Revisi",
   "Maximum depth": "Kedalaman maksimum",
   "Node limit": "Batas simpul",
+  "Bots & Agents": "Bots & Agents",
+  "Workflow lead": "Pemimpin alur kerja",
   "Run limits": "Batas eksekusi",
   "Cost unknown": "Biaya tidak diketahui",
   "Allow one subtask with the same executor and permissions":

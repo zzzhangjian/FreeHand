@@ -470,6 +470,128 @@
   };
 
 
+  const renderProbes = (items, tools) => items.replaceChildren(...tools.map((tool) => {
+    const status = tr({ detected: "Detected", missing: "Missing", probe_failed: "Version check failed",
+      unsupported: "Unsupported version" }[tool.status] || "");
+    const support = tool.noninteractive === true ? tr("Non-interactive command detected")
+      : tool.noninteractive === false ? tr("Non-interactive command unverified") : "";
+    const credentials = tr({ configured: "Local credentials detected", not_configured: "Needs you to sign in",
+      unverified: "Sign-in status unverified", select_model: "Select a model to check Pi credentials",
+    }[tool.credentials] || "");
+    const fields = [executors[tool.id], tool.version, status + (tool.exit_code ? ` (${tool.exit_code})` : ""),
+      support, credentials, tool.credential_model, tool.path];
+    return el("li", "", fields.filter(Boolean).join(" · "));
+  }));
+
+  const preferencesKey = "workfreehand.agentDefaults";
+  const preferences = () => recall(preferencesKey, {}) || {};
+  const botIds = ["freehand", ...external];
+  const defaultFor = id => preferences().models?.[id] || "";
+  function refreshBots() {
+    const hidden = preferences().hidden || [];
+    for (const entry of bots.querySelectorAll(".bot-entry")) {
+      entry.hidden = hidden.includes(entry.dataset.bot);
+      entry.title = defaultFor(entry.dataset.bot) || executors[entry.dataset.bot];
+    }
+    bots.hidden = !enabled() || !bots.querySelector(".bot-entry:not([hidden])");
+  }
+
+  async function agentSettings(host) {
+    const root = el("form", "workflow-form agent-settings");
+    host.append(root);
+    root.append(el("p", "muted", "Loading…"));
+    let capability;
+    try { capability = await api("/api/task-executors"); }
+    catch (error) { root.textContent = error.message; return; }
+    if (!root.isConnected) return;
+    const saved = preferences();
+    root.replaceChildren();
+    const models = {}, visible = {}, budget = {};
+    const field = (label, control) => {
+      const item = el("label", "", tr(label));
+      item.append(control);
+      return item;
+    };
+    const available = id => external.includes(id)
+      ? capability.tools.some(tool => tool.id === id && tool.execution === "read_only")
+      : capability.connections.some(item => item.supported) && (id !== "freehand" || capability.freehand);
+    root.append(el("h3", "", "Bots"));
+    for (const id of botIds) {
+      const row = el("div", "agent-default");
+      const model = models[id] = el("input");
+      model.name = id;
+      model.maxLength = 1000;
+      model.value = saved.models?.[id] || "";
+      model.placeholder = tr(id === "freehand" ? "Default model" : "Use the CLI default");
+      visible[id] = !saved.hidden?.includes(id);
+      const label = executors[id] + (available(id) ? "" : " · " + tr("Unavailable"));
+      row.append(el("strong", "", label), field("Sidebar",
+        toggle(visible[id], on => { visible[id] = on; }, executors[id] + " · " + tr("Sidebar"))),
+        field("Default model", model));
+      root.append(row);
+    }
+    const report = el("ul", "workflow-probes");
+    const probe = button("Check versions and credentials", async () => {
+      probe.disabled = true;
+      try {
+        const result = await api("/api/task-executors/probe", { pi_model: models.pi.value.trim() });
+        renderProbes(report, result.tools);
+      } catch (error) { report.textContent = error.message; }
+      finally { probe.disabled = false; }
+    });
+    root.append(probe, report);
+    const routes = el("div", "agent-grid");
+    const picker = (name, label) => {
+      const select = el("select");
+      select.name = name;
+      select.append(new Option(tr("Automatic"), ""));
+      for (const id of ["model", ...botIds]) {
+        const option = new Option(tr(executors[id]) + (available(id) ? "" : " · " + tr("Unavailable")), id);
+        option.disabled = !available(id);
+        select.append(option);
+      }
+      select.value = saved[name] || "";
+      routes.append(field(label, select));
+      return select;
+    };
+    const single = picker("single", "Single task"), lead = picker("lead", "Workflow lead");
+    root.append(el("h3", "", "Workflows"), routes, el("h3", "", "Run limits"));
+    const grid = el("div", "agent-grid");
+    for (const [key, [label, maximum]] of Object.entries(limits)) {
+      const input = budget[key] = el("input");
+      Object.assign(input, { type: "number", required: true, name: key, min: key === "revisions" ? 0 : 1,
+        max: maximum, value: saved.limits?.[key] ?? maximum });
+      grid.append(field(label, input));
+    }
+    const actions = el("div", "workflow-actions"), note = el("span", "muted");
+    note.setAttribute("role", "status");
+    const save = el("button", "btn ink", "Save");
+    save.type = "submit";
+    const persist = value => {
+      try { localStorage.setItem(preferencesKey, JSON.stringify(value)); }
+      catch (error) { note.textContent = error.message; return false; }
+      refreshBots();
+      note.textContent = tr("Saved");
+      return true;
+    };
+    actions.append(save, button("Restore defaults", () => {
+      if (!persist({})) return;
+      root.remove();
+      void agentSettings(host);
+    }), note);
+    root.append(grid, actions);
+    root.addEventListener("input", () => { note.textContent = ""; });
+    root.addEventListener("click", event => {
+      if (event.target.closest(".switch")) note.textContent = "";
+    });
+    root.addEventListener("submit", event => {
+      event.preventDefault();
+      persist({ single: single.value, lead: lead.value, hidden: botIds.filter(id => !visible[id]),
+        models: Object.fromEntries(botIds.map(id => [id, models[id].value.trim()])),
+        limits: Object.fromEntries(Object.entries(budget).map(([key, input]) => [key, input.valueAsNumber])) });
+    });
+  }
+
   const routingLabels = { review: "Review plan before execution", locks: "Lock executor",
     children: "Delegate to", fallback: "Reassign on failure" };
 
@@ -553,7 +675,8 @@
       else if (saved.connection) profile.selectedIndex = -1;
       const defaultModel = () => profiles.find((item) => item.id === profile.value)?.model || "";
       const wanted = initial.bindings?.[node.id]?.executor || (lead && initial.template === plan.id && saved.executor);
-      if (wanted) mode.value = wanted;
+      const preferred = wanted || (lead && preferences().lead);
+      if (preferred) mode.value = preferred;
       else mode.selectedIndex = [...mode.options].findIndex((option) => !option.disabled);
       const connectionField = field(tr("Model connection"), profile);
       const modelField = field(tr("Model"), model);
@@ -563,10 +686,10 @@
         profile.required = !connectionField.hidden;
         modelField.hidden = mode.value === "inherit";
         model.placeholder = cli ? tr("Use the CLI default") : "";
-        model.value = cli ? "" : defaultModel();
+        model.value = defaultFor(mode.value) || (cli ? "" : defaultModel());
       };
       update();
-      if (saved.model && saved.executor === mode.value) model.value = saved.model;
+      if (wanted && saved.executor === mode.value && saved.model != null) model.value = saved.model;
       mode.addEventListener("change", update);
       profile.addEventListener("change", update);
       row.append(el("legend", "raw", localized(node, "role")), mode, connectionField, modelField);
@@ -636,11 +759,11 @@
       const payload = () => ({ ...reference, goal: goal.value, materials: materials.value });
       const budget = el("details", "workflow-template");
       budget.append(el("summary", "", tr("Run limits")));
-      const inputs = {};
+      const inputs = {}, defaults = preferences().limits;
       for (const [key, [label, maximum]] of Object.entries(limits)) {
         const control = el("input");
         Object.assign(control, { type: "number", name: key, min: key === "revisions" ? 0 : 1,
-          max: maximum, value: initial.limits?.[key] ?? maximum });
+          max: maximum, value: initial.limits?.[key] ?? defaults?.[key] ?? maximum });
         budget.append(field(tr(label), control));
         inputs[key] = control;
       }
@@ -836,14 +959,15 @@
         return o;
       }));
       mode.value = bot || (Object.hasOwn(executors, previous.executor)
-        ? previous.executor : profiles.length ? "model" : "demo");
+        ? previous.executor : preferences().single || (profiles.length ? "model" : "demo"));
       mode.disabled = Boolean(bot);
       profile.append(...profiles.map((p) => option(p.id, p.name)));
       const wanted = previous.connection || capable.active_connection;
       if (profiles.some((p) => p.id === wanted)) profile.value = wanted;
       const defaultModel = () => profiles.find((p) => p.id === profile.value)?.model || "";
-      model.value = external.includes(previous.executor) ? defaultModel() : previous.model || defaultModel();
-      externalModel.value = external.includes(previous.executor) ? previous.model || "" : "";
+      const localModel = () => defaultFor(mode.value) || defaultModel();
+      model.value = external.includes(previous.executor) ? defaultModel() : previous.model || localModel();
+      externalModel.value = external.includes(previous.executor) ? previous.model || "" : defaultFor(mode.value);
       externalModel.placeholder = tr("Use the CLI default");
       model.maxLength = externalModel.maxLength = 1000;
       const field = (text, control) => {
@@ -891,21 +1015,13 @@
       };
       const remember = () => keep(key, payload());
       form.addEventListener("input", () => { sync(); remember(); });
-      mode.addEventListener("change", () => { externalModel.value = ""; sync(); remember(); });
+      mode.addEventListener("change", () => {
+        if (external.includes(mode.value)) externalModel.value = defaultFor(mode.value);
+        else model.value = localModel();
+        sync(); remember();
+      });
       profile.addEventListener("change", () => { model.value = defaultModel(); sync(); remember(); });
       const probes = el("details"), items = el("ul", "workflow-probes");
-      const drawProbes = (tools) => items.replaceChildren(...tools.map((tool) => {
-        const status = tr({ detected: "Detected", missing: "Missing", probe_failed: "Version check failed",
-          unsupported: "Unsupported version" }[tool.status] || "");
-        const support = tool.noninteractive === true ? tr("Non-interactive command detected")
-          : tool.noninteractive === false ? tr("Non-interactive command unverified") : "";
-        const credentials = tr({ configured: "Local credentials detected", not_configured: "Needs you to sign in",
-          unverified: "Sign-in status unverified", select_model: "Select a model to check Pi credentials",
-        }[tool.credentials] || "");
-        const fields = [executors[tool.id], tool.version, status + (tool.exit_code ? ` (${tool.exit_code})` : ""),
-          support, credentials, tool.credential_model, tool.path];
-        return el("li", "", fields.filter(Boolean).join(" · "));
-      }));
       const probe = button("Check versions and credentials", async () => {
         probe.disabled = true;
         try {
@@ -917,12 +1033,12 @@
             }
           }
           sync();
-          drawProbes(tools);
+          renderProbes(items, tools);
         }
         catch (error) { items.replaceChildren(el("li", "", error.message)); }
         finally { probe.disabled = false; }
       });
-      drawProbes(capable.tools);
+      renderProbes(items, capable.tools);
       probes.append(el("summary", "", "External agent availability"), items, probe);
       const error = el("div", "workflow-error");
       error.setAttribute("role", "alert");
@@ -1500,7 +1616,7 @@
     list.hidden = recall("workfreehand.bots.folded", false) === true;
     toggle.setAttribute("aria-expanded", String(!list.hidden));
     toggle.append(icon("down"));
-    for (const id of ["freehand", ...external]) {
+    for (const id of botIds) {
       const entry = button(executors[id], () => {
         const project = view.session ? view.state?.project : place();
         void draft(project ?? null, view.session, "", id);
@@ -1509,11 +1625,21 @@
       entry.prepend(el("span", "bot-avatar", executors[id][0]));
       list.append(entry);
     }
-    bots.append(toggle, list);
+    const header = el("div", "bots-header");
+    const configure = button("", () => openSettings("agents"), "icon bots-configure");
+    configure.title = tr("Bots & Agents");
+    configure.setAttribute("aria-label", configure.title);
+    configure.append(icon("gear"));
+    header.append(toggle, configure);
+    bots.append(header, list);
+    addEventListener("storage", event => {
+      if (!event.key || event.key === preferencesKey) refreshBots();
+    });
     $("sessions").before(bots);
+    refreshBots();
   }
   const controls = () => {
-    bots.hidden = !enabled();
+    bots.hidden = !enabled() || !bots.querySelector(".bot-entry:not([hidden])");
     fromChat.hidden = !enabled();
     if (desktop) {
       fromChat.title = tr("New task");
@@ -1532,6 +1658,6 @@
   };
   addEventListener("freehand-state", controls);
   window.freehandTasks = { enabled, newMenu, projectStatus, runningOnly, forProject, appendHistory, searchRows,
-    controls, close, pendingTasks, reviewRows, templateLibrary, applyTemplate };
+    controls, close, pendingTasks, reviewRows, templateLibrary, applyTemplate, agentSettings };
   controls();
 })();

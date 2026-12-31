@@ -1686,6 +1686,8 @@ export default {
   "Revisions": "返工次數",
   "Maximum depth": "最大深度",
   "Node limit": "節點上限",
+  "Bots & Agents": "Bots 與代理程式",
+  "Workflow lead": "工作流程主執行者",
   "Run limits": "執行限制",
   "Cost unknown": "費用未知",
   "Allow one subtask with the same executor and permissions": "允許使用相同執行者和權限委派一個子任務",
