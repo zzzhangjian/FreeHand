@@ -1949,6 +1949,7 @@ export default {
   "Expression": "Ekspresi",
   "JSON path": "Jalur JSON",
   "Optional": "Opsional",
+  "Run canvas": "Kanvas eksekusi",
   "Workflow lead": "Pemimpin alur kerja",
   "Run limits": "Batas eksekusi",
   "Cost unknown": "Biaya tidak diketahui",

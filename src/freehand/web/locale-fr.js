@@ -1999,6 +1999,7 @@ export default {
   "Expression": "Expression",
   "JSON path": "Chemin JSON",
   "Optional": "Facultatif",
+  "Run canvas": "Vue d’exécution",
   "Workflow lead": "Pilote du flux",
   "Run limits": "Limites d’exécution",
   "Cost unknown": "Coût inconnu",

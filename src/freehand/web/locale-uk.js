@@ -1947,6 +1947,7 @@ export default {
   "Expression": "Вираз",
   "JSON path": "Шлях JSON",
   "Optional": "Необов’язково",
+  "Run canvas": "Схема виконання",
   "Workflow lead": "Керівник процесу",
   "Run limits": "Обмеження запуску",
   "Cost unknown": "Вартість невідома",

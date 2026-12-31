@@ -1942,6 +1942,7 @@ export default {
   "Expression": "Выражение",
   "JSON path": "Путь JSON",
   "Optional": "Необязательно",
+  "Run canvas": "Схема выполнения",
   "Workflow lead": "Ведущий процесса",
   "Run limits": "Ограничения запуска",
   "Cost unknown": "Стоимость неизвестна",

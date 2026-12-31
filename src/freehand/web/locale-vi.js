@@ -1928,6 +1928,7 @@ export default {
   "Expression": "Biểu thức",
   "JSON path": "Đường dẫn JSON",
   "Optional": "Tùy chọn",
+  "Run canvas": "Sơ đồ thực thi",
   "Workflow lead": "Điều phối luồng",
   "Run limits": "Giới hạn chạy",
   "Cost unknown": "Chưa rõ chi phí",

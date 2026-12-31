@@ -1960,6 +1960,7 @@ export default {
   "Expression": "Expresión",
   "JSON path": "Ruta JSON",
   "Optional": "Opcional",
+  "Run canvas": "Lienzo de ejecución",
   "Workflow lead": "Coordinador del flujo",
   "Run limits": "Límites de ejecución",
   "Cost unknown": "Coste desconocido",

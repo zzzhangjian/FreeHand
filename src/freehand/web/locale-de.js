@@ -1979,6 +1979,7 @@ export default {
   "Expression": "Ausdruck",
   "JSON path": "JSON-Pfad",
   "Optional": "Optional",
+  "Run canvas": "Ausführungsansicht",
   "Workflow lead": "Workflow-Leitung",
   "Run limits": "Laufgrenzen",
   "Cost unknown": "Kosten unbekannt",

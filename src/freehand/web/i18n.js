@@ -1681,6 +1681,7 @@
     "Expression": "表达式",
     "JSON path": "JSON 路径",
     "Optional": "可选",
+    "Run canvas": "运行画布",
     "Workflow lead": "工作流主执行者",
     "Run limits": "运行限制",
     "Cost unknown": "费用未知",

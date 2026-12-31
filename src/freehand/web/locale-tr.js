@@ -1934,6 +1934,7 @@ export default {
   "Expression": "İfade",
   "JSON path": "JSON yolu",
   "Optional": "İsteğe bağlı",
+  "Run canvas": "Çalışma tuvali",
   "Workflow lead": "İş akışı lideri",
   "Run limits": "Çalışma sınırları",
   "Cost unknown": "Maliyet bilinmiyor",

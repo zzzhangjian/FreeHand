@@ -1240,6 +1240,9 @@ def test_desktop_task_runs_other_templates(client, chrome_page, template, depth,
             assert page.eval(child + ".dataset.depth") == "3"
             assert "independent calculation" in page.eval(child + ".textContent")
             assert "child output" in page.eval(child + ".textContent")
+            page.eval("document.querySelector('.run-node[data-key=first-child]').click()")
+            assert "child output" in page.eval("document.querySelector('.run-inspector').textContent")
+            assert page.eval("!!document.querySelector('.run-canvas path[data-from=first-child][data-to=first]')")
             counter = "document.querySelector('.workflow-delegation-count').textContent"
             assert page.eval(counter) == "Delegated subtasks · 1"
             page.eval("""(() => {
@@ -1419,6 +1422,9 @@ def test_desktop_task_retry_and_history_switch(client, chrome_page, request):
     page.wait_for("Boolean(document.querySelector('#project-list .workflow-row'))")
     page.eval("document.querySelector('#project-list .workflow-row').click()")
     page.wait_for("Boolean(document.querySelector('[data-action=retry]'))")
+    assert page.eval("document.querySelector('.run-node[aria-pressed=true]').dataset.status") == "failed"
+    assert page.eval("document.querySelector('.run-canvas [role=alert]').textContent")
+    assert page.eval("document.querySelector('.run-node[data-key=lead]').dataset.status") == "blocked"
     page.eval("document.querySelector('[data-action=retry]').click()")
     page.wait_for("Boolean(document.querySelector('.workflow-approval button'))")
     assert len(fake.requests) == 3
@@ -1426,9 +1432,12 @@ def test_desktop_task_retry_and_history_switch(client, chrome_page, request):
     page.eval("document.querySelector('.workflow-approval button').click()")
     page.wait_for("document.querySelector('.workflow-output')?.textContent === 'final result'")
     assert "Reused results" in page.eval("document.querySelector('[data-node=first]').textContent")
+    assert "Reused results" in page.eval("document.querySelector('.run-node[data-key=first]').textContent")
+    assert page.eval("document.querySelector('.run-canvas [role=alert]').hidden")
     page.eval("""const runs = document.querySelector('.workflow-run-history');
         runs.selectedIndex = 0; runs.dispatchEvent(new Event('change'));""")
     page.wait_for("document.querySelector('.workflow-view [role=status]')?.textContent.includes('Failed')")
+    assert page.eval("document.querySelector('.run-node[data-key=second]').dataset.status") == "failed"
     page.eval("""const again = document.querySelector('.workflow-run-history');
         again.selectedIndex = 1; again.dispatchEvent(new Event('change'));""")
     page.wait_for("document.querySelector('.workflow-output')?.textContent === 'final result'")
@@ -1676,3 +1685,76 @@ def test_desktop_designer_named_fields_and_predicate(client, chrome_page):
     page.eval("inDesigner('[data-key=extra1]').click()")
     assert page.eval("inDesigner('[name=path]').value") == "items.0.score"
     assert not page.exceptions
+
+
+def test_desktop_run_canvas_follows_events_and_keeps_selection(client, chrome_page):
+    import threading
+    from fakes import FakeResponses, say
+    from test_workflow_delivery import start as launch, ACCEPT
+    from test_workflow_m3 import PLAN
+
+    release = threading.Event()
+
+    def pause(request):
+        assert release.wait(20)
+        return [say("second report")]
+
+    fake = FakeResponses([[say(PLAN)], [say("first report")], pause, [say(ACCEPT)]])
+    try:
+        launch(client, fake, "task-division", approval="full", limits={"parallel": 1})
+        session.set_trust(client.hub.cwd, False)
+        page = chrome_page
+        page.set_viewport(1300, 820)
+        page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform:'darwin'};"})
+        start(page, client, wb.create(client))
+        page.eval("freehandLanguage('en')")
+        page.wait_for("Boolean(document.querySelector('#project-list .workflow-row'))")
+        page.eval("document.querySelector('#project-list .workflow-row').click()")
+        page.wait_for("document.querySelector('.run-node[data-key=second]')?.dataset.status === 'running'")
+        assert page.eval("document.querySelector('.run-node[aria-pressed=true]').dataset.key") == "second"
+        assert page.eval("document.querySelector('.workflow-progress').value") == 1
+        page.eval("document.querySelector('.run-node[data-key=first]').click()")
+        assert "first report" in page.eval("document.querySelector('.run-inspector').textContent")
+        page.eval("document.querySelector('.run-canvas .designer-tools button').click()")
+        scale = page.eval("document.querySelector('.run-canvas output').textContent")
+        release.set()
+        page.wait_for("document.querySelector('.run-node[data-key=lead]')?.dataset.status === 'completed'")
+        assert page.eval("document.querySelector('.run-canvas output').textContent") == scale
+        assert page.eval("document.querySelector('.run-node[aria-pressed=true]').dataset.key") == "first"
+        page.eval("document.querySelector('.run-inspector button').click()")
+        assert "final result" in page.eval("document.querySelector('.run-inspector').textContent")
+        assert page.eval("document.querySelector('.workflow-progress').value") == 3
+        assert not page.exceptions
+    finally:
+        release.set()
+        fake.close()
+
+
+def test_desktop_run_canvas_skipped_path_and_join(client, chrome_page):
+    from test_workflow_delivery import start as launch, finish, ACCEPT
+    from test_workflow_m3 import PLAN, responses
+    from test_workflow_presets import condition_tree
+
+    fake = responses(PLAN, "one", "two", "selected", ACCEPT)
+    try:
+        task = finish(client, launch(client, fake, "task-division", tree=condition_tree("Deliver"), approval="full"))
+        assert task["status"] == "completed"
+        session.set_trust(client.hub.cwd, False)
+        page = chrome_page
+        page.set_viewport(990, 720)
+        page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform:'darwin'};"})
+        start(page, client, wb.create(client))
+        page.eval("freehandLanguage('en')")
+        page.wait_for("Boolean(document.querySelector('#project-list .workflow-row'))")
+        page.eval("document.querySelector('#project-list .workflow-row').click()")
+        page.wait_for("Boolean(document.querySelector('.run-node[data-key=extra3][data-status=skipped]'))")
+        assert page.eval("document.querySelectorAll('.run-node').length") == 7
+        assert page.eval("document.querySelector('.workflow-progress').value") == 7
+        assert page.eval("!!document.querySelector('.run-canvas path[data-from=extra3][data-status=skipped]')")
+        page.eval("document.querySelector('.run-node[data-key=extra4]').click()")
+        assert "Matched route" in page.eval("document.querySelector('.run-inspector').textContent")
+        page.eval("document.querySelector('.run-canvas .designer-tools button:last-child').click()")
+        assert page.eval("!!document.querySelector('.run-large') && !document.querySelector('.run-canvas .flow-port')")
+        assert not page.exceptions
+    finally:
+        fake.close()

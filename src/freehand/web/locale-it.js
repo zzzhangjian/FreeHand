@@ -1983,6 +1983,7 @@ export default {
   "Expression": "Espressione",
   "JSON path": "Percorso JSON",
   "Optional": "Facoltativo",
+  "Run canvas": "Vista di esecuzione",
   "Workflow lead": "Coordinatore del flusso",
   "Run limits": "Limiti di esecuzione",
   "Cost unknown": "Costo sconosciuto",

@@ -183,3 +183,35 @@ dialog.workflow-designer[open] {
 .mapping-row { grid-template-columns: minmax(0, 1fr) auto; padding-block: 6px; }
 .mapping-row :is(select, input[name=path]) { grid-column: 1 / -1; }
 .mapping-example { font-size: var(--text-s); white-space: normal; overflow-wrap: anywhere; }
+
+.workflow-view > .workflow-panel:has(.run-large) { max-width: none; }
+.workflow-review-nodes:has(.run-canvas) { grid-template-columns: minmax(0, 1fr); }
+.run-canvas.run-large .designer-viewport { height: 56vh; }
+.run-canvas { min-width: 0; overflow: hidden; border: 1px solid var(--hair); border-radius: var(--radius-l);
+  background: var(--raised); font-size: var(--text-s); }
+.run-canvas-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  padding: 8px 12px; gap: 6px; overflow-wrap: anywhere; }
+.run-canvas .designer-viewport { height: clamp(210px, 32vh, 360px); border-block: 1px solid var(--hair); }
+.run-canvas .workflow-error { padding: 8px 12px; max-height: 88px; overflow: auto; overflow-wrap: anywhere; }
+.run-canvas .flow-node { height: 64px !important; padding: 5px 7px; cursor: pointer; gap: 1px;
+  border-color: var(--state-color, var(--hair)); border-inline-start: 3px solid var(--state-color, var(--edge)); }
+.run-canvas .run-node > * { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; line-height: 1.35; }
+.run-canvas .run-node small { font-size: var(--text-xs); color: var(--state-color, var(--muted)); }
+.run-canvas .run-node small.raw { color: var(--muted); }
+.run-canvas [data-status=completed] { --state-color: var(--ok); }
+.run-canvas [data-status=failed] { --state-color: var(--red); }
+.run-canvas :is([data-status=blocked], [data-status=waiting], [data-status=unconfirmed]) {
+  --state-color: var(--amber); }
+.run-canvas [data-status=running] { --state-color: var(--link); }
+.run-canvas path { stroke: var(--state-color, var(--edge)); }
+.run-canvas path:is([data-status=skipped], [data-status=blocked]) { stroke-dasharray: 4 3; }
+.run-canvas .run-node[data-status=running] { background: color-mix(in srgb, var(--link) 8%, var(--raised)); }
+.run-inspector { padding: 0 12px 10px; overflow-wrap: anywhere; }
+.run-inspector .run-canvas-bar { padding-inline: 0; color: var(--state-color, var(--ink)); }
+.run-inspector button[aria-pressed=true] { background: var(--press); }
+.run-inspector .workflow-preview-text { max-height: 180px; font-size: var(--text-m); }
+@media (prefers-reduced-motion: no-preference) {
+  .run-canvas path[data-status=running] { stroke-dasharray: 5 4; animation: run-flow 1s linear infinite; }
+}
+@keyframes run-flow { to { stroke-dashoffset: -18; } }

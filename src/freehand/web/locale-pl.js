@@ -1948,6 +1948,7 @@ export default {
   "Expression": "Wyrażenie",
   "JSON path": "Ścieżka JSON",
   "Optional": "Opcjonalne",
+  "Run canvas": "Widok wykonania",
   "Workflow lead": "Koordynator przepływu",
   "Run limits": "Limity wykonania",
   "Cost unknown": "Koszt nieznany",

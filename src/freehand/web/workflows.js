@@ -259,7 +259,7 @@
   function infiniteCanvas(template) {
     const storage = id => "workfreehand.layout:" + id;
     const positions = new Map();
-    for (const [key, point] of Object.entries(recall(storage(template.id), {}) || {})) {
+    for (const [key, point] of Object.entries(template ? recall(storage(template.id), {}) || {} : {})) {
       if (Number.isFinite(point?.x) && Number.isFinite(point?.y)) positions.set(key, point);
     }
     const viewport = el("div", "designer-viewport"), tools = el("div", "designer-tools");
@@ -309,13 +309,14 @@
       control.setAttribute("aria-label", control.title);
       return control;
     };
-    tools.append(step("Zoom out", "−", .8), scale, step("Zoom in", "+", 1.25), button(tr("Fit"), fit),
-      button(tr("Auto layout"), () => {
-        positions.clear();
-        for (const [id, point] of initial) positions.set(id, point);
-        route(); fit();
-      }));
+    tools.append(step("Zoom out", "−", .8), scale, step("Zoom in", "+", 1.25), button(tr("Fit"), fit));
+    if (template) tools.append(button(tr("Auto layout"), () => {
+      positions.clear();
+      for (const [id, point] of initial) positions.set(id, point);
+      route(); fit();
+    }));
     viewport.onwheel = event => {
+      if (!template && !event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       const rect = viewport.getBoundingClientRect();
       magnify(Math.exp(-event.deltaY * .002), event.clientX - rect.left, event.clientY - rect.top);
@@ -323,7 +324,7 @@
     viewport.onpointerdown = event => {
       if (event.button !== 0 || drag || event.target.closest(".flow-port")) return;
       const row = event.target.closest(".flow-node");
-      const key = row?.dataset.key;
+      const key = template && row?.dataset.key;
       drag = { key, origin: key ? positions.get(key) : { x, y }, id: event.pointerId,
         left: event.clientX, top: event.clientY };
     };
@@ -349,6 +350,7 @@
       nodes = [...stage.querySelectorAll(".flow-node")];
       lines = stage.querySelectorAll("path");
       initial = new Map();
+      if (!template) positions.clear();
       const w = parseFloat(stage.style.width), h = parseFloat(stage.style.height);
       for (const row of nodes) {
         const key = row.dataset.key;
@@ -356,6 +358,7 @@
         initial.set(key, { x: Math.round(parseFloat(row.style.left) * w / 100),
           y: Math.round(parseFloat(row.style.top) * h / 100 * 1.45) });
         row.draggable = false;
+        if (!template) continue;
         const port = el("span", "flow-port");
         port.draggable = true;
         port.title = tr("Drag a task onto another to run it first.");
@@ -1517,6 +1520,103 @@
     } else if (task) void show(task.id);
   }
 
+  function runCanvas(rows, states) {
+    const canvas = infiniteCanvas(null);
+    const root = el("section", "run-canvas"), bar = el("div", "run-canvas-bar");
+    const summary = el("strong"), alert = el("p", "workflow-error raw");
+    const inspector = el("div", "run-inspector"), title = el("strong", "raw");
+    const info = el("p", "muted raw"), report = el("pre", "workflow-preview-text raw");
+    const follow = button(tr("Auto"), () => { pinned = null; refresh(); });
+    const cards = new Map();
+    let lines;
+    let pinned = null, taskStatus, latestText = "";
+    root.setAttribute("aria-label", tr("Run canvas"));
+    alert.setAttribute("role", "alert");
+    const expand = button("⛶", () => {
+      const large = root.classList.toggle("run-large");
+      expand.setAttribute("aria-pressed", String(large));
+      canvas.fit();
+      root.scrollIntoView({ block: "nearest" });
+    });
+    expand.setAttribute("aria-label", tr("Fit to window"));
+    expand.setAttribute("aria-pressed", "false");
+    expand.title = tr("Fit to window");
+    canvas.tools.append(expand);
+    bar.append(summary, canvas.tools);
+    const heading = el("div", "run-canvas-bar");
+    heading.append(title, follow);
+    inspector.append(heading, info, report);
+    root.append(bar, alert, canvas.viewport, inspector);
+
+    function rebuild() {
+      const nodes = [...rows.values()].map(row => row.node);
+      const dependencies = node => [...new Set([...(node.dependencies || []),
+        ...nodes.filter(n => n.dynamic && n.parent === node.id).map(n => n.id)])];
+      cards.clear();
+      const board = flowGraph(nodes, dependencies, node => rows.get(node.id).role, node => {
+        const key = node.id;
+        const card = button("", () => { pinned = key; refresh(); }, "run-node");
+        card.dataset.key = key;
+        const name = el("strong", "raw", rows.get(key).role), badge = el("small"), preview = el("small", "raw");
+        card.append(name, badge, preview);
+        cards.set(key, { card, badge, preview });
+        return card;
+      });
+      lines = board.querySelectorAll("path");
+      canvas.mount(board);
+    }
+
+    function state(row) {
+      if (["pending", "running", "waiting"].includes(row.state)) {
+        if (["stopped", "rejected", "unconfirmed", "failed"].includes(taskStatus)) {
+          return taskStatus === "failed" ? "blocked" : taskStatus;
+        }
+        if (taskStatus === "pending") return "approval";
+      }
+      return row.state;
+    }
+    const status = row => tr(state(row) === "approval" ? labels.pending : states[state(row)]);
+    const update = (element, value) => {
+      if (element.textContent !== value) element.textContent = value;
+    };
+    function refresh() {
+      const latest = [...rows.keys()].sort((a, b) => (rows.get(b).seq || 0) - (rows.get(a).seq || 0));
+      const byState = key => latest.find(id => state(rows.get(id)) === key);
+      const chosen = pinned || byState("failed") || byState("running") || byState("waiting") || "lead";
+      for (const [key, { card, badge, preview }] of cards) {
+        const row = rows.get(key);
+        card.dataset.status = state(row);
+        card.setAttribute("aria-pressed", String(key === chosen));
+        card.title = row.role + " · " + status(row);
+        update(badge, status(row));
+        const snippet = row.error || row.tool || row.preview || (row.used ? tr("Executor calls") + " " + row.used : "");
+        update(preview, snippet.slice(0, 120));
+      }
+      for (const path of lines) path.dataset.status = state(rows.get(path.dataset.from));
+      const row = rows.get(chosen) || rows.values().next().value;
+      follow.setAttribute("aria-pressed", String(!pinned));
+      inspector.dataset.status = state(row);
+      update(title, row.role + " · " + status(row));
+      update(info, [row.details.querySelector(".workflow-assignment")?.textContent,
+        row.calls?.textContent, row.tool, row.node.reason].filter(Boolean).join(" · "));
+      update(report, row.content.textContent || (chosen === "lead" ? latestText : ""));
+    }
+    function render(task, count, text) {
+      const output = task.result.output ?? text;
+      if (taskStatus === task.status && !task.events.length && latestText === output && !task.result.error) return;
+      taskStatus = task.status;
+      latestText = output;
+      if (cards.size !== rows.size) rebuild();
+      update(summary, tr("Run canvas") + " · " + tr(labels[taskStatus]) + " · " + count);
+      const failure = [...rows.values()].find(row => row.error && row.state === "failed");
+      const error = failure ? failure.role + " · " + failure.error : task.result.error || "";
+      alert.hidden = !error;
+      update(alert, error);
+      refresh();
+    }
+    return { root, render };
+  }
+
   async function show(id) {
     const selected = ++showSequence;
     currentTask = id;
@@ -1543,7 +1643,7 @@
       row.details.scrollIntoView({ block: "nearest" });
       jump.value = "";
     });
-    let addNode;
+    let addNode, diagram;
     const nodeStatus = { ...labels, waiting: "Waiting for subtask",
       pending: "Awaiting dependencies", blocked: "Blocked", skipped: "Skipped" };
     materials.hidden = true;
@@ -1838,7 +1938,8 @@
           toggle.setAttribute("aria-expanded", String(!expand));
         };
         toolbar.append(meter, count, jump, toggle);
-        nodes.append(toolbar);
+        diagram = runCanvas(nodeRows, nodeStatus);
+        nodes.append(toolbar, diagram.root);
         addNode = (node) => {
           const details = el("details", "workflow-template"), title = el("summary", "raw");
           const content = el("pre", "workflow-preview-text raw");
@@ -1859,7 +1960,7 @@
           const option = new Option(role, node.id);
           jump.append(option);
           details.addEventListener("toggle", sync);
-          nodeRows.set(node.id, { title, content, role, details, option, state: "pending" });
+          nodeRows.set(node.id, { node, title, content, role, details, option, state: "pending" });
         };
         task.workflow.nodes.forEach(addNode);
         sync();
@@ -1881,20 +1982,24 @@
         }
         if (evt.kind === "text") text += evt.text;
         if (evt.kind === "tool") {
+          const row = nodeRows.get(evt.node);
+          if (row) row.tool = evt.started ? tr("Tool $1", evt.name) : "";
           toolStatus.hidden = false;
           toolStatus.textContent = [nodeRows.get(evt.node)?.role, tr("Tool $1", evt.name)].filter(Boolean).join(" · ");
         }
         if (evt.kind === "delegation" && !nodeRows.has(evt.id)) {
           const { parent, delegate, reason, binding } = evt;
-          addNode({ id: evt.id, parent, role: delegate, role_zh: delegate, reason, binding });
+          addNode({ id: evt.id, parent, role: delegate, role_zh: delegate, reason, binding, dynamic: true });
           meter.max = nodeRows.size;
           nodes.querySelector("h2").textContent = tr("$1 levels · $2 nodes", evt.depth, nodeRows.size);
         }
         if (evt.kind === "node" && nodeRows.has(evt.node)) {
           const row = nodeRows.get(evt.node);
-          row.state = evt.status;
-          row.title.textContent = row.role + " · " + tr(nodeStatus[evt.status]);
           const result = evt.result;
+          row.seq = evt.seq;
+          const planned = evt.status === "running" && result.phase === "plan" && result.decision;
+          row.state = planned ? "waiting" : evt.status;
+          row.title.textContent = row.role + " · " + tr(nodeStatus[row.state]);
           if (result.route && task.bindings) {
             row.details.querySelector(".workflow-assignment").textContent = routeLabel(task.bindings[result.route]);
           }
@@ -1925,6 +2030,9 @@
             result.actual_model, report,
             usage && tr("$1 input tokens · $2 output tokens", usage.input_tokens, usage.output_tokens),
           ].filter(Boolean).join("\n\n");
+          row.error = result.error || "";
+          if (evt.status !== "running") row.tool = "";
+          row.preview = result.reused ? tr("Reused results") : report || result.actual_model || "";
           if (result.phase === "invalidated") {
             const history = el("details", "workflow-history");
             history.append(el("summary", "", tr("Previous attempt")), el("pre", "workflow-preview-text raw",
@@ -1951,6 +2059,7 @@
         meter.value = done;
         count.textContent = done + " / " + nodeRows.size;
         meter.setAttribute("aria-label", tr("Done") + " " + count.textContent);
+        diagram.render(task, count.textContent, text);
       }
       if (task.limits) {
         const cost = task.result.cost_usd == null ? tr("Cost unknown") : "$" + task.result.cost_usd;

@@ -1700,6 +1700,7 @@ export default {
   "Expression": "運算式",
   "JSON path": "JSON 路徑",
   "Optional": "選填",
+  "Run canvas": "執行畫布",
   "Workflow lead": "工作流程主執行者",
   "Run limits": "執行限制",
   "Cost unknown": "費用未知",

@@ -1756,6 +1756,7 @@ export default {
   "Expression": "式",
   "JSON path": "JSON パス",
   "Optional": "任意",
+  "Run canvas": "実行キャンバス",
   "Workflow lead": "ワークフローのリーダー",
   "Run limits": "実行制限",
   "Cost unknown": "費用不明",

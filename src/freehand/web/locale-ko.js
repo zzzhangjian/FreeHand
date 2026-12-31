@@ -1760,6 +1760,7 @@ export default {
   "Expression": "표현식",
   "JSON path": "JSON 경로",
   "Optional": "선택사항",
+  "Run canvas": "실행 캔버스",
   "Workflow lead": "워크플로 리더",
   "Run limits": "실행 제한",
   "Cost unknown": "비용 알 수 없음",
