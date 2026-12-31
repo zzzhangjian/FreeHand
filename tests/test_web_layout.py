@@ -1758,3 +1758,37 @@ def test_desktop_run_canvas_skipped_path_and_join(client, chrome_page):
         assert not page.exceptions
     finally:
         fake.close()
+
+
+def test_desktop_task_deleted_connection_requires_explicit_replacement(client, chrome_page, monkeypatch):
+    from freehand import workflows
+
+    data = {"connections": [{"id": "old", "name": "Original", "model": "first", "supported": True},
+                            {"id": "new", "name": "Other", "model": "second", "supported": True}],
+            "active_connection": "old", "tools": [], "freehand": False}
+    monkeypatch.setattr(workflows, "capabilities", lambda: data)
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("""const openDraftForm = () => document.querySelector('.workflow-from-chat').click();
+        const destination = () => dialog.querySelectorAll('select')[1];
+        const submitTask = () => dialog.querySelector('.workflow-form button[type=submit]');
+        const editGoal = () => {
+            const goal = dialog.querySelector('textarea');
+            goal.value = 'Review';
+            goal.dispatchEvent(new Event('input', {bubbles:true}));
+        }; openDraftForm()""")
+    page.wait_for("dialog.open && destination()?.value === 'old'")
+    page.eval("editGoal(); dialog.close()")
+    data["connections"].pop(0)
+    data["active_connection"] = "new"
+    for _ in range(2):
+        page.eval("openDraftForm()")
+        page.wait_for("dialog.open && destination()?.value === 'old'")
+        assert page.eval("submitTask().disabled && destination().selectedOptions[0].disabled")
+        page.eval("editGoal(); dialog.close()")
+    page.eval("openDraftForm()")
+    page.wait_for("dialog.open && destination()?.value === 'old'")
+    page.eval("destination().value = 'new'; destination().dispatchEvent(new Event('change', {bubbles:true}))")
+    assert page.eval("!submitTask().disabled")
+    assert not page.exceptions

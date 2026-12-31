@@ -1085,6 +1085,19 @@
     };
   }
 
+  function selectConnection(profile, profiles, saved, active) {
+    for (const item of profiles) profile.append(new Option(item.name, item.id));
+    const desired = saved || active;
+    if (profiles.some(item => item.id === desired)) profile.value = desired;
+    else if (saved) {
+      // Preserve the missing destination through autosaves until the user chooses a replacement.
+      const missing = new Option(tr("Unavailable") + " · " + saved, saved);
+      missing.disabled = true;
+      profile.append(missing);
+      profile.value = saved;
+    }
+  }
+
   function workflowRoutes(plan, capability, initial, field) {
     const profiles = capability.connections.filter((item) => item.supported);
     const container = el("section", "workflow-review-nodes");
@@ -1110,10 +1123,7 @@
         if (option.disabled) option.textContent = label + " · " + tr("Unavailable");
         mode.append(option);
       }
-      for (const item of profiles) profile.append(new Option(item.name, item.id));
-      const desired = saved.connection || capability.active_connection;
-      if (profiles.some((p) => p.id === desired)) profile.value = desired;
-      else if (saved.connection) profile.selectedIndex = -1;
+      selectConnection(profile, profiles, saved.connection, capability.active_connection);
       const defaultModel = () => profiles.find((item) => item.id === profile.value)?.model || "";
       const wanted = initial.bindings?.[node.id]?.executor || (lead && initial.template === plan.id && saved.executor);
       const preferred = wanted || (lead && preferences().lead);
@@ -1145,7 +1155,7 @@
         row.append(permission);
       }
       container.append(row);
-      controls.set(node.id, { mode, read: () => ({ executor: mode.value,
+      controls.set(node.id, { mode, profile, read: () => ({ executor: mode.value,
         connection: external.includes(mode.value) ? null : profile.value, model: model.value.trim() }) });
     }
     const policy = plan.id === "task-division" && routingFields(plan, initial, field, container);
@@ -1167,7 +1177,8 @@
       const fixed = !plan.tree && !coordinate && plan.id === "code-review"
         && executor === "model" && !Object.keys(bindings).length;
       scope.textContent = workflowScope(plan, fixed ? null : { lead, ...bindings });
-      return [...controls.values()].some(({ mode }) => !mode.value || mode.selectedOptions[0]?.disabled);
+      return [...controls.values()].some(({ mode, profile }) => !mode.value || mode.selectedOptions[0]?.disabled
+        || (profile.required && (!profile.value || profile.selectedOptions[0]?.disabled)));
     }
     container.append(scope);
     return { container, read, refresh };
@@ -1247,6 +1258,7 @@
             error.textContent = failure.message;
             for (const control of actions.querySelectorAll("button")) control.disabled = false;
             diff.disabled = false;
+            run.disabled = routes.refresh();
           }
         }, "btn ink");
         run.disabled = routes.refresh();
@@ -1402,9 +1414,7 @@
       mode.value = bot || (Object.hasOwn(executors, previous.executor)
         ? previous.executor : preferences().single || (profiles.length ? "model" : "demo"));
       mode.disabled = Boolean(bot);
-      profile.append(...profiles.map((p) => option(p.id, p.name)));
-      const wanted = previous.connection || capable.active_connection;
-      if (profiles.some((p) => p.id === wanted)) profile.value = wanted;
+      selectConnection(profile, profiles, previous.connection, capable.active_connection);
       const defaultModel = () => profiles.find((p) => p.id === profile.value)?.model || "";
       const localModel = () => defaultFor(mode.value) || defaultModel();
       model.value = external.includes(previous.executor) ? defaultModel() : previous.model || localModel();
@@ -1435,7 +1445,8 @@
         modelFields.hidden = !local;
         model.required = local;
         externalField.hidden = !external.includes(mode.value);
-        const unavailable = Boolean(mode.selectedOptions[0]?.disabled);
+        const unavailable = Boolean(mode.selectedOptions[0]?.disabled)
+          || (local && (!profile.value || profile.selectedOptions[0]?.disabled));
         run.disabled = unavailable || submitting;
         const descriptions = {
           demo: "Runs a sample task locally without a model request.",
