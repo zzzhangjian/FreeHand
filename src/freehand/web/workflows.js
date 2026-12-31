@@ -171,10 +171,10 @@
     element.style.marginInlineStart = (depth - 1) * 12 + "px";
   }
 
-  function templateNodes(template, bindings) {
+  function templateNodes(template, bindings, ordered = template.nodes) {
     const list = el("ol", "workflow-template-nodes");
     const roles = new Map(template.nodes.map((node) => [node.id, localized(node, "role")]));
-    for (const node of template.nodes) {
+    for (const node of ordered) {
       const line = el("li", "raw", branchLabel(node, roles.get(node.id)));
       if (node.kind === "condition") {
         const source = node.dependencies.length ? tr("Dependencies") : tr("Task goal");
@@ -199,7 +199,7 @@
   const savedPath = "/api/workflow-templates/saved";
 
   // Rank by prerequisites, independently of delegation depth. A parent may finish after several stages.
-  function flowGraph(nodes, deps, label, edit = null) {
+  function flowColumns(nodes, deps) {
     const byId = new Map(nodes.map(n => [n.id, n]));
     const ranks = new Map(), columns = [];
     function rank(n) {
@@ -207,18 +207,30 @@
       return ranks.get(n.id);
     }
     for (const node of nodes) (columns[rank(node)] ??= []).push(node);
+    return columns;
+  }
+
+  function flowGraph(nodes, deps, label, edit = null, columns = flowColumns(nodes, deps)) {
     const rows = Math.max(...columns.map(col => col.length));
-    const step = edit ? 156 : 90, gap = edit ? 40 : 24;
+    const gap = edit ? 40 : 72;
+    let step = 156;
+    if (!edit) {
+      const context = document.createElement("canvas").getContext("2d");
+      context.font = "500 13px " + getComputedStyle(document.body).fontFamily;
+      const longest = Math.max(...nodes.map(node => context.measureText(label(node)).width));
+      step = gap + Math.min(220, Math.max(128, Math.ceil(longest) + 28));
+    }
     const width = columns.length * step, height = rows * 54;
     const graph = el("div", edit ? "flow-board" : "flow-preview");
     const stage = el("div", "flow-stage");
     if (edit) Object.assign(stage.style, { width: width + "px", height: height + "px" });
     else {
-      stage.style.aspectRatio = width + "/" + height;
-      stage.style.maxWidth = (112 * width / height) + "px";
+      stage.style.height = height + "px";
+      stage.style.maxWidth = (width * 1.25) + "px";
       stage.style.setProperty("--columns", columns.length);
     }
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    if (!edit) svg.setAttribute("preserveAspectRatio", "none");
     svg.setAttribute("viewBox", "0 0 " + width + " " + height);
     svg.setAttribute("aria-hidden", "true");
     stage.append(svg);
@@ -238,7 +250,10 @@
     }));
     for (const node of nodes) {
       const end = positions.get(node.id);
-      for (const key of deps(node)) {
+      const inputs = [...deps(node)];
+      if (!edit) inputs.sort((a, b) => positions.get(a).y - positions.get(b).y);
+      for (const [index, key] of inputs.entries()) {
+        const y = edit ? end.y : end.y + 28 * ((index + .5) / inputs.length - .5);
         const start = positions.get(key);
         const x = start.x + (step - gap) / 2, to = end.x - (step - gap) / 2, mid = (x + to) / 2;
         const path = document.createElementNS(svg.namespaceURI, "path");
@@ -246,8 +261,8 @@
         path.dataset.to = node.id;
         // Route shortcuts above intermediate stages so lines never pass through a task.
         const route = end.x - start.x > step
-          ? `H${x + gap / 3} V5 H${to - gap / 3} V${end.y} H${to}`
-          : `C${mid} ${start.y} ${mid} ${end.y} ${to} ${end.y}`;
+          ? `H${x + gap / 3} V5 H${to - gap / 3} V${y} H${to}`
+          : `C${mid} ${start.y} ${mid} ${y} ${to} ${y}`;
         path.setAttribute("d", `M${x} ${start.y} ${route} m-5 -4 l5 4 -5 4`);
         svg.append(path);
       }
@@ -842,11 +857,14 @@
         const suffix = template.preset ? " · " + scope + " · v" + template.revision : "";
         const summary = el("summary", "flow-card");
         const name = el("strong", "raw", localized(template, "name") + suffix);
-        const preview = flowGraph(template.nodes, n => n.dependencies, n => branchLabel(n, localized(n, "role")));
+        const deps = n => n.dependencies;
+        const columns = flowColumns(template.nodes, deps);
+        const label = n => branchLabel(n, localized(n, "role"));
+        const preview = flowGraph(template.nodes, deps, label, null, columns);
         const info = tr("$1 levels · $2 nodes", template.max_depth, template.nodes.length);
         summary.append(name, preview, el("small", "muted", (position < 0 ? "" : "★ · ") + info));
         item.append(summary, el("p", "muted raw", localized(template, "example")),
-          templateNodes(template, bindings), controls);
+          templateNodes(template, bindings, columns.flat()), controls);
         if (supportsM4()) {
           const editor = presetEditor(template, project, result => {
             templates = [result, ...templates.filter(t => t.id !== result.id)];

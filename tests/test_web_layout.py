@@ -375,6 +375,18 @@ def test_desktop_task_template_favorites_and_apply_preserve_draft(client, chrome
         void openSettings('workflows');
     })()""")
     page.wait_for("document.querySelectorAll('.workflow-template').length === 8")
+    assert page.eval("""(() => {
+        const card = document.querySelector('[data-template=task-division]');
+        card.open = true;
+        const nodes = [...card.querySelectorAll('.flow-preview .flow-node')];
+        const lines = [...card.querySelectorAll('.workflow-template-nodes li')];
+        const paths = [...card.querySelectorAll('.flow-preview path')];
+        const tip = path => path.getPointAtLength(path.getTotalLength()).y;
+        const fits = nodes.every((node, i) => node.scrollWidth <= node.clientWidth &&
+            node.scrollHeight <= node.clientHeight && lines[i].textContent.startsWith(node.textContent));
+        card.open = false;
+        return fits && nodes[2].classList.contains('flow-lead') && tip(paths[0]) !== tip(paths[1]);
+    })()""")
     page.eval("""(() => {
         const select = (id) => document.querySelector('.workflow-template[data-template="' + id + '"]');
         for (const id of ['code-review', 'feature-delivery']) select(id).querySelector('button:nth-child(2)').click();
