@@ -1941,4 +1941,10 @@ export default {
   "Move down": "Sposta giù",
   "Single task": "Attività singola",
   "Save draft": "Salva bozza",
+  "Run review": "Avvia revisione",
+  "Review connection": "Connessione per la revisione",
+  "Load current diff": "Carica differenze correnti",
+  "Review nodes": "Nodi di revisione",
+  "Awaiting dependencies": "In attesa delle dipendenze",
+  "Blocked": "Bloccato",
 };

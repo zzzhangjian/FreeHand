@@ -1722,4 +1722,10 @@ export default {
   "Move down": "아래로 이동",
   "Single task": "단일 작업",
   "Save draft": "초안 저장",
+  "Run review": "검토 시작",
+  "Review connection": "검토에 사용할 연결",
+  "Load current diff": "현재 변경 사항 불러오기",
+  "Review nodes": "검토 노드",
+  "Awaiting dependencies": "종속 노드 대기 중",
+  "Blocked": "차단됨",
 };

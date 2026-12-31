@@ -1662,4 +1662,10 @@ export default {
   "Move down": "下移",
   "Single task": "單層任務",
   "Save draft": "儲存草稿",
+  "Run review": "開始審查",
+  "Review connection": "審查使用的連線",
+  "Load current diff": "載入目前差異",
+  "Review nodes": "審查節點",
+  "Awaiting dependencies": "等待相依節點",
+  "Blocked": "已阻塞",
 };

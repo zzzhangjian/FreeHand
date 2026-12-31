@@ -239,10 +239,15 @@
   async function templateDraft(project, source, reference, selection = "") {
     const key = draftKey(project, source);
     const previous = recall(key, {}) || {};
-    const initial = { ...previous, goal: previous.goal || "", materials: previous.materials ?? selection };
-    let plan;
+    const initial = { ...previous, id: previous.id || crypto.randomUUID(), goal: previous.goal || "",
+      materials: previous.materials ?? selection };
+    let plan, capability;
     try { plan = await api("/api/workflow-templates/plan", { ...reference, goal: "", materials: "" }); }
     catch (error) { toast(error.message); return; }
+    if (plan.id === "code-review") {
+      try { capability = await api("/api/task-executors"); }
+      catch (error) { toast(error.message); return; }
+    }
     const next = await openDialog((box, done) => {
       const form = el("form", "workflow-form workflow-plan-draft"), goal = el("textarea"), materials = el("textarea");
       goal.value = initial.goal;
@@ -253,8 +258,24 @@
         node.append(control);
         return node;
       };
+      const connection = el("select"), model = el("input");
+      model.maxLength = 1000;
+      const profiles = (capability?.connections || []).filter((item) => item.supported);
+      for (const profile of profiles) {
+        const option = el("option", "raw", profile.name);
+        option.value = profile.id;
+        connection.append(option);
+      }
+      const wanted = initial.connection || capability?.active_connection;
+      if (profiles.some((item) => item.id === wanted)) connection.value = wanted;
+      const defaultModel = () => profiles.find((item) => item.id === connection.value)?.model || "";
+      model.value = initial.executor === "model" && initial.connection === connection.value && initial.model
+        ? initial.model : defaultModel();
       const payload = () => ({ ...reference, goal: goal.value, materials: materials.value });
-      const remember = () => keep(key, { ...initial, ...payload() });
+      const reviewOptions = () => capability && ({
+        executor: "model", connection: connection.value, model: model.value.trim(),
+      });
+      const remember = () => keep(key, { ...initial, ...payload(), ...reviewOptions() });
       const actions = el("div", "workflow-actions");
       const save = el("button", "btn ink", "Save draft"), error = el("p", "workflow-error");
       save.type = "submit";
@@ -263,7 +284,48 @@
         keep(key, { ...initial, goal: goal.value, materials: materials.value, template: null });
         done("single");
       }), button("Choose a project", () => { remember(); done("project"); }));
-      form.append(field("Task goal", goal), field("Materials", materials), templateNodes(plan), error, actions);
+      form.append(field("Task goal", goal), field("Materials", materials));
+      if (capability) {
+        const run = button("Run review", async () => {
+          for (const control of actions.querySelectorAll("button")) control.disabled = true;
+          diff.disabled = true;
+          error.textContent = "";
+          remember();
+          try {
+            const started = await api("/api/tasks", {
+              ...payload(), ...reviewOptions(), id: initial.id, cwd: project, source,
+            });
+            keep(key, null);
+            done(started);
+            pollOverview(true);
+          } catch (failure) {
+            error.textContent = failure.message;
+            for (const control of actions.querySelectorAll("button")) control.disabled = false;
+            diff.disabled = false;
+          }
+        }, "btn ink");
+        run.disabled = !profiles.length;
+        const diff = button("Load current diff", async () => {
+          diff.disabled = true;
+          run.disabled = true;
+          error.textContent = "";
+          try {
+            const { patch } = await api("/api/workflow-templates/review-diff?" + new URLSearchParams({ cwd: project }));
+            if (!form.isConnected) return;
+            const existing = materials.value.trim();
+            if (existing === patch.trim() || existing.endsWith("\n\n" + patch.trim())) return;
+            const combined = existing ? existing + "\n\n" + patch : patch;
+            if (combined.length > materials.maxLength) throw new Error("The patch and materials are too long.");
+            materials.value = combined;
+            remember();
+          } catch (failure) { error.textContent = failure.message; }
+          finally { diff.disabled = false; run.disabled = !profiles.length; }
+        });
+        connection.addEventListener("change", () => { model.value = defaultModel(); remember(); });
+        form.append(diff, field("Review connection", connection), field("Model", model));
+        actions.prepend(run);
+      }
+      form.append(templateNodes(plan), error, actions);
       form.addEventListener("input", remember);
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
@@ -283,6 +345,7 @@
         el("p", "muted raw", localized(plan, "example")), form);
       remember();
     }, "workflow-dialog");
+    if (next?.id) void show(next.id);
     if (next === "single") await draft(project, source);
     if (next === "project") {
       const target = await chooseTemplateProject(project);
@@ -446,6 +509,9 @@
     status.setAttribute("role", "status");
     const goal = el("p", "workflow-goal raw"), out = el("pre", "workflow-output raw"), usage = el("p", "muted");
     const materials = el("details", "workflow-preview"), materialText = el("pre", "workflow-preview-text raw");
+    const nodes = el("section", "workflow-review-nodes");
+    const nodeRows = new Map();
+    const nodeStatus = { pending: "Awaiting dependencies", blocked: "Blocked", ...labels };
     materials.hidden = true;
     materials.append(el("summary", "", "Materials"), materialText);
     const toolStatus = el("p", "muted workflow-tool");
@@ -461,7 +527,7 @@
       close();
       input.focus();
     }));
-    panel.append(context, heading, actions, status, goal, materials, toolStatus, out, usage);
+    panel.append(context, heading, actions, status, goal, materials, nodes, toolStatus, out, usage);
     taskView.replaceChildren(panel);
     taskView.hidden = false;
     main.classList.add("workflow-open");
@@ -477,6 +543,19 @@
       goal.textContent = task.goal;
       materials.hidden = !task.materials;
       materialText.textContent = task.materials || "";
+      if (task.workflow && !nodeRows.size) {
+        nodes.append(el("h2", "", "Review nodes"));
+        for (const node of task.workflow.nodes) {
+          const details = el("details", "workflow-template"), title = el("summary", "raw");
+          const content = el("pre", "workflow-preview-text raw");
+          const state = task.status === "stopped" ? nodeStatus.stopped : nodeStatus.pending;
+          const role = localized(node, "role");
+          title.textContent = role + " · " + tr(state);
+          details.append(title, content);
+          nodes.append(details);
+          nodeRows.set(node.id, { title, content, role, state: "pending" });
+        }
+      }
       for (const evt of task.events) {
         if (evt.seq <= after) continue;
         after = evt.seq;
@@ -484,6 +563,22 @@
         if (evt.kind === "tool") {
           toolStatus.hidden = false;
           toolStatus.textContent = tr("Tool $1", evt.name);
+        }
+        if (evt.kind === "node" && nodeRows.has(evt.node)) {
+          const row = nodeRows.get(evt.node);
+          row.state = evt.status;
+          row.title.textContent = row.role + " · " + tr(nodeStatus[evt.status]);
+          const result = evt.result;
+          const usage = result.usage;
+          row.content.textContent = [result.error, result.output,
+            usage && tr("$1 input tokens · $2 output tokens", usage.input_tokens, usage.output_tokens),
+          ].filter(Boolean).join("\n\n");
+        }
+      }
+      for (const row of nodeRows.values()) {
+        if ((task.status === "stopped" && row.state === "pending")
+            || (task.status === "unconfirmed" && row.state === "running")) {
+          row.title.textContent = row.role + " · " + tr(labels[task.status]);
         }
       }
       out.textContent = task.result.output ?? text;

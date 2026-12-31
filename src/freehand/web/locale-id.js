@@ -1907,4 +1907,10 @@ export default {
   "Move down": "Pindah ke bawah",
   "Single task": "Tugas tunggal",
   "Save draft": "Simpan draf",
+  "Run review": "Jalankan tinjauan",
+  "Review connection": "Koneksi untuk tinjauan",
+  "Load current diff": "Muat perubahan saat ini",
+  "Review nodes": "Simpul tinjauan",
+  "Awaiting dependencies": "Menunggu dependensi",
+  "Blocked": "Terblokir",
 };

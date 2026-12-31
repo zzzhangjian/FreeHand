@@ -1718,4 +1718,10 @@ export default {
   "Move down": "下へ移動",
   "Single task": "単一タスク",
   "Save draft": "下書きを保存",
+  "Run review": "レビューを開始",
+  "Review connection": "レビュー用の接続",
+  "Load current diff": "現在の差分を読み込む",
+  "Review nodes": "レビューノード",
+  "Awaiting dependencies": "依存ノードを待機中",
+  "Blocked": "ブロック中",
 };

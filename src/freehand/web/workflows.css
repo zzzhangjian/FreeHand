@@ -42,3 +42,6 @@
 .workflow-template-nodes { margin: 8px 0; padding-inline-start: 24px; }
 .workflow-template-nodes small { margin-inline-start: 4px; }
 .workflow-template-library button[aria-pressed="true"] { background: var(--press); }
+.workflow-review-nodes { display: grid; gap: 8px; }
+.workflow-review-nodes:empty { display: none; }
+.workflow-review-nodes h2 { margin: 0; font-size: var(--text-l); }

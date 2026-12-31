@@ -1905,4 +1905,10 @@ export default {
   "Move down": "Перемістити вниз",
   "Single task": "Окреме завдання",
   "Save draft": "Зберегти чернетку",
+  "Run review": "Почати перевірку",
+  "Review connection": "З’єднання для перевірки",
+  "Load current diff": "Завантажити поточні зміни",
+  "Review nodes": "Вузли перевірки",
+  "Awaiting dependencies": "Очікування залежностей",
+  "Blocked": "Заблоковано",
 };

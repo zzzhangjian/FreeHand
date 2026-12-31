@@ -1643,6 +1643,12 @@
     "Move down": "下移",
     "Single task": "单层任务",
     "Save draft": "保存草稿",
+    "Run review": "开始审查",
+    "Review connection": "审查使用的连接",
+    "Load current diff": "加载当前差异",
+    "Review nodes": "审查节点",
+    "Awaiting dependencies": "等待依赖节点",
+    "Blocked": "已阻塞",
   };
 
   // Match preformatted UI labels only. New dynamic labels should use tr(key, ...values) directly.

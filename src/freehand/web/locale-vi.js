@@ -1886,4 +1886,10 @@ export default {
   "Move down": "Chuyển xuống",
   "Single task": "Nhiệm vụ đơn",
   "Save draft": "Lưu bản nháp",
+  "Run review": "Chạy rà soát",
+  "Review connection": "Kết nối dùng để rà soát",
+  "Load current diff": "Tải các thay đổi hiện tại",
+  "Review nodes": "Các nút rà soát",
+  "Awaiting dependencies": "Đang chờ các nút phụ thuộc",
+  "Blocked": "Đã bị chặn",
 };

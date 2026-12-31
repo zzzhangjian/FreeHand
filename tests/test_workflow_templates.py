@@ -1,9 +1,14 @@
 """M2 draft plans are bound to a saved template version and validated without running agents."""
+import threading
+
 import pytest
 
-from freehand import workflow_templates
+from fakes import FakeResponses, call, say
+from freehand import session, workflow_templates
 from freehand.workflow_executors import TaskError
+from repl_driver import wait_until
 import test_server
+from test_workbench import git
 from test_workflows import goal
 
 client = test_server.client
@@ -50,3 +55,74 @@ def test_invalid_plan_is_rejected(problem):
         nodes[1]["parent"] = None
     with pytest.raises(TaskError, match=problem):
         workflow_templates.validate_plan(nodes, depth, required=required)
+
+
+@pytest.mark.parametrize("outcome", ["completed", "failed", "stopped"])
+def test_review_runs_two_independent_nodes_before_summary(client, outcome):
+    release = threading.Event()
+    material = "diff --git a/demo.txt b/demo.txt\n-old\n+new"
+
+    def review(request):
+        prompt = str(request["input"])
+        assert release.wait(10)
+        if "correctness problems" in prompt:
+            return [call("bash", 1, command="echo forbidden")] if outcome == "failed" else [say("Correctness evidence")]
+        return [say("Coverage evidence")]
+
+    fake = FakeResponses([review, review, [say("Combined review")]])
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none"})
+        body = goal(template="code-review", version=1, executor="model", connection="current", model="gpt-test",
+                    materials=material)
+        path = f"/api/tasks/{body['id']}"
+        code, task = client.request("/api/tasks", body)
+        assert code == 200 and task["depth"] == 2
+        wait_until(lambda: len(fake.requests) == 2)
+        assert client.request("/api/tasks", body)[1]["id"] == body["id"]
+        assert len(client.request("/api/tasks")[1]["items"]) == 1
+        if outcome == "stopped":
+            assert client.request(path + "/stop", {})[0] == 200
+            wait_until(lambda: client.request(path)[1]["status"] == outcome, timeout=5)
+        else:
+            release.set()
+            wait_until(lambda: client.request(path)[1]["status"] == outcome)
+        task = client.request(path)[1]
+        events = [event for event in task["events"] if event["kind"] == "node"]
+        states = {event["node"]: event["status"] for event in events}
+        assert all(request["tools"] == [] for request in fake.requests)
+        assert len(fake.requests) == (3 if outcome == "completed" else 2)
+        branches = [str(request["input"]) for request in fake.requests[:2]]
+        assert all("+new" in branch and " evidence" not in branch.split("Materials:")[-1] for branch in branches)
+        assert sum("correctness problems" in branch for branch in branches) == 1
+        assert sum("insufficient test coverage" in branch for branch in branches) == 1
+        if outcome == "completed":
+            assert states == dict.fromkeys(("lead", "correctness", "coverage"), "completed")
+            assert task["result"]["output"] == "Combined review"
+            assert task["result"]["usage"] == {"input_tokens": 3003, "output_tokens": 150}
+            summary = str(fake.requests[2]["input"])
+            assert "Correctness evidence" in summary and "Coverage evidence" in summary
+            assert next(i for i, e in enumerate(events) if e["node"] == "lead") == 4
+        elif outcome == "failed":
+            assert states == {"lead": "blocked", "correctness": "failed", "coverage": "completed"}
+        else:
+            assert states == dict.fromkeys(("lead", "correctness", "coverage"), "stopped")
+        assert not client.request("/api/ping")[1]["busy"]
+    finally:
+        release.set()
+        fake.close()
+
+
+def test_review_diff_returns_tracked_patch_without_starting_tasks(client):
+    cwd = client.hub.cwd
+    git(cwd, "init")
+    target = cwd / "demo.txt"
+    target.write_text("old\n")
+    git(cwd, "add", "demo.txt")
+    git(cwd, "commit", "-m", "Start sample")
+    target.write_text("new\n")
+    (cwd / "untracked.txt").write_text("untracked material")
+    code, data = client.request("/api/workflow-templates/review-diff")
+    assert code == 200
+    assert "-old\n+new" in data["patch"]
+    assert "untracked" not in data["patch"]
+    assert client.request("/api/tasks?all=1")[1]["items"] == []

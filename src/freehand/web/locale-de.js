@@ -1937,4 +1937,10 @@ export default {
   "Move down": "Nach unten",
   "Single task": "Einzelaufgabe",
   "Save draft": "Entwurf speichern",
+  "Run review": "Prüfung starten",
+  "Review connection": "Verbindung für die Prüfung",
+  "Load current diff": "Aktuellen Diff laden",
+  "Review nodes": "Prüfknoten",
+  "Awaiting dependencies": "Wartet auf Abhängigkeiten",
+  "Blocked": "Blockiert",
 };

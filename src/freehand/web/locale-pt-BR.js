@@ -1905,4 +1905,10 @@ export default {
   "Move down": "Mover para baixo",
   "Single task": "Tarefa única",
   "Save draft": "Salvar rascunho",
+  "Run review": "Iniciar revisão",
+  "Review connection": "Conexão para a revisão",
+  "Load current diff": "Carregar diferenças atuais",
+  "Review nodes": "Nós de revisão",
+  "Awaiting dependencies": "Aguardando dependências",
+  "Blocked": "Bloqueado",
 };

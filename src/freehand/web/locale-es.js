@@ -1918,4 +1918,10 @@ export default {
   "Move down": "Bajar",
   "Single task": "Tarea individual",
   "Save draft": "Guardar borrador",
+  "Run review": "Iniciar revisión",
+  "Review connection": "Conexión para la revisión",
+  "Load current diff": "Cargar diferencias actuales",
+  "Review nodes": "Nodos de revisión",
+  "Awaiting dependencies": "Esperando dependencias",
+  "Blocked": "Bloqueado",
 };

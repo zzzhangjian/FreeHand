@@ -1957,4 +1957,10 @@ export default {
   "Move down": "Descendre",
   "Single task": "Tâche unique",
   "Save draft": "Enregistrer le brouillon",
+  "Run review": "Lancer la revue",
+  "Review connection": "Connexion pour la revue",
+  "Load current diff": "Charger les différences actuelles",
+  "Review nodes": "Nœuds de revue",
+  "Awaiting dependencies": "En attente des dépendances",
+  "Blocked": "Bloqué",
 };

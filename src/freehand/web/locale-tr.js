@@ -1892,4 +1892,10 @@ export default {
   "Move down": "Aşağı taşı",
   "Single task": "Tek görev",
   "Save draft": "Taslağı kaydet",
+  "Run review": "İncelemeyi başlat",
+  "Review connection": "İnceleme bağlantısı",
+  "Load current diff": "Mevcut değişiklikleri yükle",
+  "Review nodes": "İnceleme düğümleri",
+  "Awaiting dependencies": "Bağımlılıklar bekleniyor",
+  "Blocked": "Engellendi",
 };

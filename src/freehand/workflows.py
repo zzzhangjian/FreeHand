@@ -13,13 +13,14 @@ import time
 from typing import Any
 import uuid
 
-from freehand import connections, session
+from freehand import connections, session, workflow_templates
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled
 from freehand.workflow_executors import (CLI_VERSION, CommandTask, EXTERNAL, FreehandTask, LABELS, OUTPUT_LIMIT,
                                         TOOL_TIMEOUT, TaskError, agent_binary, agent_environment, command_available,
                                         freehand_available, opencode_environment, opencode_version_supported)
-from freehand.workbench import WorkbenchError
+from freehand.workbench import WorkbenchError, read_git
+from freehand.workflow_review import PlanRun
 
 ACTIVE = ("running", "stopping")
 INPUT_LIMIT = 32_000
@@ -33,6 +34,16 @@ TOOLS = {
 }
 MODEL_PROVIDERS = (providers.RESPONSES, providers.CHAT, providers.ANTHROPIC)
 TASK_SUMMARY = "id, project, created, status, owner, title, source"
+
+
+def review_diff(cwd: Path) -> str:
+    patch = read_git(cwd, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=all",
+                     "HEAD", "--", ".", timeout=10)
+    if not patch:
+        raise TaskError("No tracked changes to review. Paste a patch into Materials.")
+    if len(patch) + len(MATERIAL_SEPARATOR) >= INPUT_LIMIT:
+        raise TaskError("The patch is too large for one review. Paste a smaller patch into Materials.")
+    return patch
 LOGIN_COMMANDS = {
     "codex": ("login", "status"),
     "claude": ("auth", "status", "--json"),
@@ -177,7 +188,7 @@ class Tasks:
         self.path = auth.home() / "workflows.sqlite3"
         self.owner = uuid.uuid4().hex
         self.lock = threading.RLock()
-        self.running: dict[str, tuple[threading.Event, DirectModel | FreehandTask | CommandTask | None]] = {}
+        self.running: dict[str, tuple[threading.Event, DirectModel | FreehandTask | CommandTask | PlanRun | None]] = {}
 
     @contextmanager
     def connect(self):
@@ -217,7 +228,12 @@ class Tasks:
         notification = {"review_since": row["finished"]} if "finished" in row.keys() else {}
         return {"id": row["id"], "project": row["project"] or None, "created": row["created"], **notification,
                 "title": row["title"], "status": status, "source": row["source"],
-                **({**json.loads(row["input"]), "depth": 1, "result": json.loads(row["result"])} if detail else {})}
+                **(self.details(row) if detail else {})}
+
+    @staticmethod
+    def details(row) -> dict:
+        data = json.loads(row["input"])
+        return {**data, "depth": data.get("workflow", {}).get("max_depth", 1), "result": json.loads(row["result"])}
 
     def page(self, project: str | None = None, *, all_projects: bool = False, query: str = "",
              offset: int = 0, source: str = "", before: str = "") -> dict:
@@ -293,9 +309,17 @@ class Tasks:
         materials = materials.strip()
         if materials and len(goal.strip() + MATERIAL_SEPARATOR + materials) > INPUT_LIMIT:
             raise TaskError(f"The goal and materials must fit within {INPUT_LIMIT} characters.")
+        plan = None
+        if body.get("template") == "code-review" and executor == "model":
+            if not cwd or not materials:
+                raise TaskError("Choose a project and provide review materials.")
+            plan = workflow_templates.bind(body)
+            plan.pop("inputs")
+        elif body.get("template") is not None:
+            raise TaskError("Only the code review template can run with a model connection.", 409)
+        depth = plan["max_depth"] if plan else 1
         if (executor not in ("demo", "model", "freehand", *EXTERNAL)
-                or type(body.get("depth", 1)) is not int or body.get("depth", 1) != 1
-                or body.get("template") is not None):
+                or type(body.get("depth", depth)) is not int or body.get("depth", depth) != depth):
             raise TaskError("Choose a supported single-layer executor.", 409)
         connection = body.get("connection") if executor in ("model", "freehand") else None
         model = body.get("model") if executor != "demo" else None
@@ -310,6 +334,8 @@ class Tasks:
         data = {"goal": goal.strip(), "executor": executor, "connection": connection, "model": model, "source": source}
         if materials:
             data["materials"] = materials
+        if plan:
+            data["workflow"] = plan
         saved, project = json.dumps(data, sort_keys=True), str(cwd) if cwd else ""
         with self.lock:
             with self.connect() as db:
@@ -319,7 +345,12 @@ class Tasks:
                     if row["input"] != saved or row["project"] != project:
                         raise TaskError("This task ID is already in use.", 409)
                     return self.public(row, True)
-                runner = self.executor(tid, executor, connection, model, cwd)
+                if plan:
+                    runners = {item["id"]: self.executor(f"{tid}-{item['id']}", executor, connection, model, cwd)
+                               for item in plan["nodes"]}
+                    runner = PlanRun(plan, runners)
+                else:
+                    runner = self.executor(tid, executor, connection, model, cwd)
                 db.execute("""INSERT INTO tasks (id, project, created, status, owner, title, source, input, result)
                               VALUES (?, ?, ?, 'running', ?, ?, ?, ?, '{}')""",
                            (tid, project, time.time(), self.owner, data["goal"].splitlines()[0][:80], source, saved))
@@ -383,6 +414,10 @@ class Tasks:
                 self.event(db, tid, "tool", {"name": name, "started": started})
             tool_events += 1
 
+        def progress(node_id: str, state: str, result: dict) -> None:
+            with self.connect() as db:
+                self.event(db, tid, "node", {"node": node_id, "status": state, "result": result})
+
         status, result = "completed", {}
         timer = threading.Timer(TOOL_TIMEOUT, runner.cancel) if runner else None
         try:
@@ -393,7 +428,7 @@ class Tasks:
                 prompt = data["goal"]
                 if data.get("materials"):
                     prompt += MATERIAL_SEPARATOR + data["materials"]
-                result = runner.run_task(prompt, emit, tool)
+                result = runner.run_task(prompt, emit, progress if isinstance(runner, PlanRun) else tool)
                 if result.get("error"):
                     status = "failed"
                 if len(result.get("output", "")) > OUTPUT_LIMIT:

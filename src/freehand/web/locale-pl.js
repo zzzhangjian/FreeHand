@@ -1907,4 +1907,10 @@ export default {
   "Move down": "Przenieś w dół",
   "Single task": "Pojedyncze zadanie",
   "Save draft": "Zapisz szkic",
+  "Run review": "Uruchom przegląd",
+  "Review connection": "Połączenie do przeglądu",
+  "Load current diff": "Wczytaj bieżące różnice",
+  "Review nodes": "Węzły przeglądu",
+  "Awaiting dependencies": "Oczekiwanie na zależności",
+  "Blocked": "Zablokowano",
 };

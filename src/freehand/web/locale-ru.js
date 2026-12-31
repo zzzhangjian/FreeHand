@@ -1900,4 +1900,10 @@ export default {
   "Move down": "Переместить вниз",
   "Single task": "Одиночная задача",
   "Save draft": "Сохранить черновик",
+  "Run review": "Начать проверку",
+  "Review connection": "Подключение для проверки",
+  "Load current diff": "Загрузить текущие изменения",
+  "Review nodes": "Узлы проверки",
+  "Awaiting dependencies": "Ожидание зависимостей",
+  "Blocked": "Заблокировано",
 };

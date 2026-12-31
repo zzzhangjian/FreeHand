@@ -1311,6 +1311,11 @@ class Handler(BaseHTTPRequestHandler):
             self.json(workflows.capabilities())
         elif parts == ["api", "workflow-templates"]:
             self.json({"templates": workflow_templates.catalog()})
+        elif parts == ["api", "workflow-templates", "review-diff"]:
+            cwd = hub.location(query)
+            if cwd is None:
+                raise ApiError(400, "Choose a project to preview its patch.")
+            self.json({"patch": workflows.review_diff(cwd)})
         elif len(parts) == 3 and parts[:2] == ["api", "tasks"]:
             after = query.get("after", "0")
             if not re.fullmatch(r"\d{1,18}", after):

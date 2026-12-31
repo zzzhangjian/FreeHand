@@ -389,6 +389,52 @@ def test_desktop_task_template_favorites_and_apply_preserve_draft(client, chrome
     assert not page.exceptions
 
 
+def test_desktop_task_code_review_uses_previewed_patch_and_displays_nodes(client, chrome_page):
+    from fakes import FakeResponses, say
+
+    cwd = client.hub.cwd
+    wb.git(cwd, "init")
+    sample = cwd / "code.txt"
+    sample.write_text("old\n")
+    wb.git(cwd, "add", "code.txt")
+    wb.git(cwd, "commit", "-m", "Start code review sample")
+    sample.write_text("new\n")
+    fake = FakeResponses([[say("First finding")], [say("Second finding")], [say("Review with both findings")]])
+    try:
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none",
+                                "model": "gpt-test"})
+        session.set_trust(cwd, False)
+        page = chrome_page
+        page.call("Page.addScriptToEvaluateOnNewDocument", {
+            "source": "window.freehandDesktop = {platform: 'darwin'};",
+        })
+        start(page, client, wb.create(client))
+        page.eval("freehandLanguage('en'); void openSettings('workflows')")
+        page.wait_for("Boolean(document.querySelector('[data-template=code-review]'))")
+        page.eval("document.querySelector('[data-template=code-review] button').click()")
+        page.wait_for("dialog.open && Boolean(dialog.querySelector('.workflow-plan-draft'))")
+        page.eval("""(() => {
+            const form = dialog.querySelector('form');
+            form.querySelector('textarea').value = 'Review the sample change';
+            [...form.querySelectorAll('button')].find(b => b.textContent === 'Load current diff').click();
+        })()""")
+        page.wait_for("dialog.querySelectorAll('textarea')[1].value.includes('+new')")
+        assert client.request("/api/tasks?all=1")[1]["items"] == []
+        page.eval("[...dialog.querySelectorAll('button')].find(b => b.textContent === 'Run review').click()")
+        page.wait_for("document.querySelector('.workflow-view .workflow-output')?.textContent"
+                      " === 'Review with both findings'")
+        assert page.eval("document.querySelectorAll('.workflow-review-nodes details').length") == 3
+        assert page.eval("[...document.querySelectorAll('.workflow-review-nodes summary')]"
+                         ".every(n => n.textContent.includes('Completed'))")
+        assert len(client.request("/api/tasks?all=1")[1]["items"]) == 1
+        assert len(fake.requests) == 3
+        assert all("+new" in str(request["input"]) and request["tools"] == [] for request in fake.requests)
+        assert sample.read_text() == "new\n"
+        assert not page.exceptions
+    finally:
+        fake.close()
+
+
 def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, chrome_page):
     from test_no_project import record
 
