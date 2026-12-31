@@ -79,3 +79,70 @@ def test_review_copy_keeps_coordination_without_routing_or_patch(client):
         assert copy["bindings"]["lead"]["model"] == "lead"
     finally:
         fake.close()
+
+
+def test_tree_roundtrip_and_dependency_dispatch(client):
+    tree = {"added": [{"id": "extra1", "parent": "first", "role": "Audit subtotal"}],
+            "dependencies": {"extra1": ["second"]}}
+    status, saved = client.request(PATH, dict(name="Audit", template="task-division", version=1, tree=tree))
+    assert status == 200 and saved["max_depth"] == 3
+    config = library(client)[0]["preset"]
+    assert config["tree"] == tree
+    fake = responses(PLAN, "intermediate sum", "audit evidence", "accepted", ACCEPT)
+    try:
+        worker = dict(executor="model", connection="current", model="auditor")
+        task = start(client, fake, "task-division", tree=config["tree"], bindings={"extra1": worker})
+        assert task["status"] == "pending" and not fake.requests
+        decision = {"decision": "approve", "scope": task["events"][0]["scope"]}
+        assert client.request(f"/api/tasks/{task['id']}/approval", decision)[0] == 200
+        task = finish(client, task)
+        assert task["status"] == "completed", task["result"]
+        assert task["workflow"]["nodes"] == saved["nodes"]
+        assert fake.requests[2]["model"] == "auditor"
+        assert "Audit subtotal" in str(fake.requests[2]["input"])
+        assert "intermediate sum" in str(fake.requests[2]["input"])
+        assert "Audit subtotal" in str(fake.requests[3]["input"])
+        assert "audit evidence" in str(fake.requests[3]["input"])
+        assert "audit evidence" in str(fake.requests[4]["input"])
+        assert len(fake.requests) == 5
+        status, copy = client.request(PATH, {"task": task["id"], "name": "Reuse"})
+        assert status == 200 and copy["preset"]["tree"] == tree
+        assert copy["preset"]["bindings"]["extra1"] == worker
+    finally:
+        fake.close()
+
+
+def test_tree_validates_edges_depth_limits_and_role_ids(client):
+    extra = {"id": "extra1", "parent": "first", "role": "Audit"}
+    body = dict(name="Audit", template="task-division", version=1)
+    for added, edges in [
+        ([extra], {"extra1": ["first"]}), ([], {"second": ["second"]}),
+        ([extra], {"first": ["unknown"]}), ([extra], {"extra1": [None]}),
+        ([extra, extra], {}), ([dict(extra, id="lead")], {}), ([dict(extra, parent="missing")], {}),
+        ([extra, dict(extra, id="extra2", parent="extra1")], {}),
+        ([dict(extra, id=f"extra{i}") for i in range(1, 7)], {}),
+        ([dict(extra, executor="codex")], {}), ([dict(extra, role=" ")], {}),
+    ]:
+        data = dict(body, tree={"added": added, "dependencies": edges})
+        assert client.request(PATH, data)[0] == 400
+        assert client.request("/api/workflow-templates/plan", data)[0] == 400
+    for limits in ({"nodes": 3}, {"depth": 2}):
+        data = dict(body, tree={"added": [extra], "dependencies": {}}, limits=limits)
+        assert client.request(PATH, data)[0] == 409
+    assert library(client) == []
+
+
+def test_custom_review_needs_manual_approval(client):
+    fake = responses()
+    try:
+        tree = {"added": [{"id": "extra1", "parent": "lead", "role": "Check API"}], "dependencies": {}}
+        from freehand import session
+        session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none"})
+        data = goal(template="code-review", version=1, tree=tree, executor="model", connection="current",
+                    model="gpt-test", approval="auto", goal="Review this patch",
+                    materials="diff --git a/a b/a\n@@ -1 +1 @@\n-old\n+new")
+        status, task = client.request("/api/tasks", data)
+        assert status == 200 and task["status"] == "pending"
+        assert not fake.requests
+    finally:
+        fake.close()

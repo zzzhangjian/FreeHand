@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import re
 
 from freehand.workflow_executors import TaskError
 
@@ -148,6 +149,50 @@ def validate_plan(nodes: list[dict], max_depth: int, *, required: set[str]) -> N
         visit(key, lambda item: item["dependencies"], order, set(), "The plan contains a dependency cycle.")
 
 
+def extend_tree(plan, tree):
+    """Only additive changes can be made to a built-in graph's required steps."""
+    if not isinstance(tree, dict) or set(tree) != {"added", "dependencies"}:
+        raise TaskError("Invalid task tree.")
+    added, edges = tree["added"], tree["dependencies"]
+    nodes = plan["nodes"]
+    if not isinstance(added, list) or len(nodes) + len(added) > 8 or not isinstance(edges, dict):
+        raise TaskError("Invalid dependencies or too many nodes.")
+    indexed = {item["id"]: item for item in nodes}
+    for item in nodes:
+        item["base_dependencies"] = item["dependencies"].copy()
+    for item in added:
+        if not isinstance(item, dict) or set(item) != {"id", "role", "parent"}:
+            raise TaskError("Invalid custom node.")
+        key, role, parent = item["id"], item["role"], item["parent"]
+        if (not isinstance(key, str) or not re.fullmatch(r"extra[1-8]", key) or key in indexed
+                or not isinstance(parent, str) or not isinstance(role, str) or not role.strip()
+                or len(role) > 200 or not role.isprintable()):
+            raise TaskError("Invalid custom node ID, parent or role.")
+        indexed[key] = {**node(key, role, role, parent), "custom": True}
+    for item in added:
+        if item["parent"] not in indexed:
+            raise TaskError("The plan references a missing parent.")
+        indexed[item["parent"]]["dependencies"].append(item["id"])
+    for key, deps in edges.items():
+        if (key not in indexed or not isinstance(deps, list) or len(deps) > 8
+                or any(not isinstance(dep, str) or dep not in indexed for dep in deps)):
+            raise TaskError("Invalid dependency reference.")
+        current = indexed[key]["dependencies"]
+        indexed[key]["dependencies"] = list(dict.fromkeys(current + deps))
+    validate_plan(list(indexed.values()), 3, required=set(indexed))
+    ordered = []
+
+    def walk(parent, depth):
+        for item in indexed.values():
+            if item["parent"] == parent:
+                ordered.append(item)
+                plan["max_depth"] = max(plan["max_depth"], depth)
+                walk(item["id"], depth + 1)
+
+    walk(None, 1)
+    plan.update(nodes=ordered, tree=deepcopy(tree))
+
+
 def bind(body: dict) -> dict:
     key, version = body.get("template"), body.get("version")
     if not isinstance(key, str) or type(version) is not int:
@@ -161,5 +206,7 @@ def bind(body: dict) -> dict:
     plan = deepcopy({"id": key, "version": version, **template})
     required = {item["id"] for item in template["nodes"] if item["required"]}
     validate_plan(plan["nodes"], plan["max_depth"], required=required)
+    if "tree" in body:
+        extend_tree(plan, body["tree"])
     plan["inputs"] = {"goal": goal, "materials": materials}
     return plan

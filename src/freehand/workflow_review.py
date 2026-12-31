@@ -193,7 +193,7 @@ class PlanRun:
             progress(key, status, result)
 
         def assign(parent, inputs):
-            children = [key for key, node in nodes.items() if node["parent"] == parent]
+            children = [key for key, node in nodes.items() if node["parent"] == parent and not node.get("custom")]
             instruction = PLAN if self.kind == "code-review" else (
                 "Assign a concrete objective and acceptance criteria to each fixed role. "
                 "Return only a JSON object with exactly these keys and a string of 1–1000 characters per key: "
@@ -239,8 +239,15 @@ class PlanRun:
 
             evidence = {dep: results[dep]["output"] for dep in self.inputs(key)}
             for dep in list(evidence):
+                if nodes[dep].get("custom"):
+                    evidence[dep] = {"assignment": nodes[dep]["role"], "output": evidence[dep]}
                 if "passed" in results[dep]:
                     evidence[dep] = {"passed": results[dep]["passed"], "report": evidence[dep]}
+            if nodes[key].get("custom"):
+                instruction = ("Complete the following user-defined assignment in the context of the goal. "
+                               "Use the supplied dependency results. Report your findings and limitations. "
+                               "Assignment: " + nodes[key]["role"])
+                return "custom", instruction, evidence
             instruction = self.instructions[key]
             if (self.kind, key) in CHECK_NODES:
                 instruction += CHECK
@@ -483,7 +490,8 @@ class PlanRun:
             if self.cancelled.is_set():
                 raise Cancelled()
             if phase == "plan":
-                children = [n["id"] for n in self.plan["nodes"] if n["parent"] == key]
+                children = [n["id"] for n in self.plan["nodes"]
+                            if n["parent"] == key and not n.get("custom")]
                 result["decision"] = lead_response(result["output"], phase, children)
             elif key == "lead" and self.coordinated and phase != "rewrite":
                 decision = lead_response(result["output"], phase, self.targets)
@@ -491,7 +499,7 @@ class PlanRun:
                     result["output"] = decision["accept"]
                 else:
                     result["decision"] = decision
-            elif self.kind == "batch":
+            elif self.kind == "batch" and phase != "custom":
                 try:
                     pairs = json.loads(result["output"], object_pairs_hook=list)
                     values = dict(pairs)

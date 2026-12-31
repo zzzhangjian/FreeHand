@@ -353,7 +353,7 @@ class Tasks:
         name = body.get("name")
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or not name.strip().isprintable():
             raise TaskError("Enter a template name of up to 100 characters.")
-        fields = body.keys() - {"name", "cwd", "limits"}
+        fields = body.keys() - {"name", "cwd", "limits", "tree"}
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             key, revision = uuid.uuid4().hex, 1
@@ -377,6 +377,8 @@ class Tasks:
                 # Copy references explicitly. Runs also contain private inputs and one-time authorizations.
                 config = {"template": plan["id"], "version": plan["version"],
                           **node_binding({k: data.get(k) for k in ("executor", "model", "connection")})}
+                if "tree" in plan:
+                    config["tree"] = plan["tree"]
                 config["bindings"] = {k: node_binding(v) for k, v in data.get("bindings", {}).items()
                                       if k != "lead" and k not in data.get("inherited", [])}
                 policy = data.get("routing", {})
@@ -390,7 +392,12 @@ class Tasks:
                 config = {k: body[k] for k in fields}
             else:
                 raise TaskError("Choose a template or completed workflow.")
+            if "tree" in body:
+                config["tree"] = body["tree"]
             plan = workflow_templates.bind(config)
+            if "bindings" in config:
+                keys = {n["id"] for n in plan["nodes"]}
+                config["bindings"] = {k: v for k, v in config["bindings"].items() if k in keys}
             config["limits"] = limits_for(plan, body.get("limits", config.get("limits", {})))
             db.execute("INSERT INTO workflow_presets(id, revision, project, name, config) VALUES (?, ?, ?, ?, ?)",
                        (key, revision, project, name.strip(), json.dumps(config)))
@@ -450,7 +457,8 @@ class Tasks:
             if (not isinstance(overrides, dict) or set(overrides) - set(roles)
                     or type(body.get("coordinate", False)) is not bool):
                 raise TaskError("Invalid workflow role or coordination mode.")
-            if plan["id"] != "code-review" or overrides or executor != "model" or body.get("coordinate"):
+            if (plan["id"] != "code-review" or overrides or executor != "model"
+                    or body.get("coordinate") or "tree" in plan):
                 lead = node_binding({"executor": executor, "model": model, "connection": body.get("connection")})
                 data["inherited"] = [key for key in roles if key not in overrides]
                 data["bindings"] = {**dict.fromkeys(["lead", *roles], lead),
@@ -548,7 +556,10 @@ class Tasks:
                     project = Path(row["project"])
                     cfg = self.workflow_config(data, project)
                     plan = data["workflow"]
-                    current = workflow_templates.bind({"template": plan["id"], "version": plan["version"]})
+                    reference = {"template": plan["id"], "version": plan["version"]}
+                    if "tree" in plan:
+                        reference["tree"] = plan["tree"]
+                    current = workflow_templates.bind(reference)
                     current.pop("inputs")
                     if (current != plan or not project.is_dir() or str(project.resolve()) != row["project"]
                             or workflow_scope(tid, row["project"], data, cfg) != body["scope"]):

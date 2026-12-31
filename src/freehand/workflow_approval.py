@@ -5,12 +5,14 @@ import re
 import time
 
 from freehand.workflow_executors import TaskError
-from freehand.workflow_templates import BUILT_INS
+from freehand.workflow_templates import BUILT_INS, bind
 
 
 def workflow_scope(tid, project, data, cfg):
     plan = data["workflow"]
     template = BUILT_INS.get((plan["id"], plan["version"]))
+    if template and "tree" in plan:
+        template = bind({"template": plan["id"], "version": plan["version"], "tree": plan["tree"]})
     if not template or plan["nodes"] != template["nodes"] or plan["max_depth"] != template["max_depth"]:
         raise TaskError("Unsupported workflow scope.", 409)
     # Bind the resolved destination without persisting connection settings in the audit log.
@@ -39,7 +41,8 @@ def initial_decision(data):
     if mode == "full":
         return "approved", "user", "full"
     if mode == "auto":
-        if uses_tools(data) or data.get("workflow", {}).get("id", "code-review") != "code-review":
+        workflow = data.get("workflow", {})
+        if uses_tools(data) or "tree" in workflow or workflow.get("id", "code-review") != "code-review":
             return "pending", "policy", "uncertain"
         try:
             if matches_review(data["goal"], data["materials"]):

@@ -185,6 +185,120 @@
 
   const savedPath = "/api/workflow-templates/saved";
 
+  function treeEditor(template, form, controls) {
+    const tree = structuredClone(template.tree || { added: [], dependencies: {} });
+    const core = template.nodes.filter(n => !n.custom);
+    const box = el("section", "workflow-tree-editor"), title = el("strong", "raw");
+    const outline = el("div", "workflow-outline"), inspector = el("div", "workflow-inspector");
+    const edges = tree.dependencies;
+    const all = () => [...core, ...tree.added];
+    const find = id => all().find(n => n.id === id);
+    const label = n => core.includes(n) ? localized(n, "role") : n.role;
+    const depth = n => n.parent ? depth(find(n.parent)) + 1 : 1;
+    const fixed = n => [...(n.base_dependencies || n.dependencies || []),
+      ...tree.added.filter(child => child.parent === n.id).map(child => child.id)];
+    const deps = n => [...new Set([...fixed(n), ...(edges[n.id] || [])])];
+    function needs(n, id) {
+      return n.id === id || deps(n).some(key => needs(find(key), id));
+    }
+    let selected = "lead";
+    function draw() {
+      const nodes = all(), node = find(selected);
+      const maxDepth = controls.depth?.valueAsNumber ?? 3;
+      const full = nodes.length >= (controls.nodes?.valueAsNumber ?? 8);
+      title.textContent = tr("$1 levels · $2 nodes", Math.max(...nodes.map(depth)), nodes.length);
+      outline.replaceChildren();
+      function branch(n) {
+        const row = button("", () => { selected = n.id; draw(); });
+        row.dataset.key = n.id;
+        row.dataset.depth = depth(n);
+        row.style.marginInlineStart = (depth(n) - 1) * 16 + "px";
+        row.setAttribute("aria-pressed", String(n.id === selected));
+        row.append(el("strong", "raw", label(n)));
+        if (deps(n).length) row.append(el("small", "raw", " ← " + deps(n).map(k => label(find(k))).join(", ")));
+        outline.append(row);
+        nodes.filter(child => child.parent === n.id).forEach(branch);
+      }
+      branch(find("lead"));
+      inspector.replaceChildren();
+      const actions = el("div", "workflow-actions");
+      function add(parent, copy) {
+        const id = Array.from({ length: 8 }, (_, i) => "extra" + (i + 1)).find(k => !find(k));
+        const role = copy ? label(node).slice(0, 180) + " · " + tr("Copy") : tr("New task") + " " + id.slice(5);
+        tree.added.push({ id, role, parent });
+        if (copy) edges[id] = [...deps(node)];
+        selected = id;
+        draw();
+        inspector.querySelector("input[type=text]").select();
+      }
+      const child = button(tr("Add child"), () => add(node.id, false));
+      child.disabled = full || depth(node) >= maxDepth;
+      actions.append(child);
+      if (node.parent) {
+        const sibling = button(tr("Add sibling"), () => add(node.parent, false));
+        const copy = button(tr("Copy"), () => add(node.parent, true));
+        sibling.disabled = copy.disabled = full;
+        actions.append(sibling, copy);
+      }
+      if (!core.includes(node)) {
+        const role = el("input"), parent = el("select");
+        Object.assign(role, { type: "text", value: node.role, maxLength: 200, required: true });
+        role.setAttribute("aria-label", tr("Task goal"));
+        role.oninput = () => {
+          node.role = role.value;
+          outline.querySelector('[aria-pressed=true] strong').textContent = node.role;
+        };
+        const height = n => 1 + Math.max(0, ...nodes.filter(c => c.parent === n.id).map(height));
+        for (const candidate of nodes) {
+          if (candidate.id !== node.parent &&
+              (needs(node, candidate.id) || depth(candidate) + height(node) > maxDepth)) continue;
+          parent.append(new Option(label(candidate), candidate.id));
+        }
+        parent.value = node.parent;
+        parent.name = "parent";
+        parent.onchange = () => { node.parent = parent.value; draw(); };
+        const field = el("label", "", tr("Parent task"));
+        field.append(parent);
+        inspector.append(role, field);
+        const remove = button(tr("Remove"), () => {
+          tree.added.splice(tree.added.indexOf(node), 1);
+          delete edges[node.id];
+          for (const key of Object.keys(edges)) edges[key] = edges[key].filter(id => id !== node.id);
+          selected = node.parent;
+          draw();
+        });
+        remove.disabled = nodes.some(c => c.parent === node.id);
+        actions.append(remove);
+      }
+      const list = el("fieldset", "workflow-dependencies");
+      list.append(el("legend", "", tr("Dependencies")));
+      for (const other of nodes) {
+        if (node === other) continue;
+        const field = el("label", "workflow-delegate"), input = el("input");
+        input.type = "checkbox";
+        input.value = other.id;
+        input.checked = deps(node).includes(other.id);
+        input.disabled = fixed(node).includes(other.id) || needs(other, node.id);
+        input.onchange = () => {
+          const previous = edges[node.id] || [];
+          edges[node.id] = input.checked ? [...previous, other.id] : previous.filter(k => k !== other.id);
+          draw();
+        };
+        field.append(input, el("span", "raw", label(other)));
+        list.append(field);
+      }
+      inspector.append(actions, list);
+    }
+    box.append(title, outline, inspector);
+    form.append(box);
+    if (controls.depth) controls.depth.onchange = controls.nodes.onchange = draw;
+    draw();
+    return () => {
+      for (const key of Object.keys(edges)) if (!edges[key].length) delete edges[key];
+      return tree.added.length || Object.keys(edges).length || template.tree ? { tree } : {};
+    };
+  }
+
   function presetEditor(template, project, saved, task = null) {
     const editing = Boolean(template.preset);
     const box = el("details", "workflow-preset"), form = el("form", "workflow-form");
@@ -211,6 +325,7 @@
         form.append(field);
       }
     }
+    const edits = task ? () => ({}) : treeEditor(template, form, controls);
     const save = el("button", "btn ink", tr("Save"));
     save.type = "submit";
     form.append(error, save);
@@ -222,7 +337,7 @@
         limits: Object.fromEntries(Object.entries(controls).map(([k, c]) => [k, c.valueAsNumber])) }
         : task ? { task } : templateRef(template);
       try {
-        const result = await api(savedPath, { ...reference, name: name.value, cwd: scope.value });
+        const result = await api(savedPath, { ...reference, ...edits(), name: name.value, cwd: scope.value });
         box.open = false;
         saved(result);
       } catch (failure) { error.textContent = failure.message; }
@@ -321,7 +436,7 @@
       const { template: base, version } = template.preset;
       const draft = recall(draftKey(project, source), {}) || {};
       const initial = { ...template.preset, goal: draft.goal || "", materials: draft.materials || "" };
-      await templateDraft(project, source, { template: base, version }, "", initial);
+      await templateDraft(project, source, { template: base, version, tree: initial.tree }, "", initial);
     } else await templateDraft(project, source, templateRef(template));
   }
 
@@ -370,7 +485,7 @@
     const rows = [];
     for (const row of container.querySelectorAll("fieldset")) {
       const role = row.dataset.node;
-      if (role === "lead") continue;
+      if (role !== "first" && role !== "second") continue;
       const lock = check("locks", saved?.locks?.includes(role));
       row.append(lock.label);
       const select = (key) => {
@@ -451,7 +566,7 @@
       mode.addEventListener("change", update);
       profile.addEventListener("change", update);
       row.append(el("legend", "raw", localized(node, "role")), mode, connectionField, modelField);
-      if (plan.id === "task-division" && !lead) {
+      if (plan.id === "task-division" && !lead && !node.custom) {
         const check = el("input");
         check.type = "checkbox";
         check.checked = initial.template === plan.id && Boolean(initial.delegates?.includes(node.id));
@@ -481,7 +596,8 @@
     function refresh() {
       const { bindings, executor, coordinate } = read();
       const lead = { executor };
-      const fixed = !coordinate && plan.id === "code-review" && executor === "model" && !Object.keys(bindings).length;
+      const fixed = !plan.tree && !coordinate && plan.id === "code-review"
+        && executor === "model" && !Object.keys(bindings).length;
       scope.textContent = workflowScope(plan, fixed ? null : { lead, ...bindings });
       return [...controls.values()].some(({ mode }) => !mode.value || mode.selectedOptions[0]?.disabled);
     }
@@ -494,6 +610,7 @@
     const previous = revision || recall(key, {}) || {};
     const initial = { ...previous, id: previous.id || crypto.randomUUID(), goal: previous.goal || "",
       materials: previous.materials ?? selection };
+    initial.tree = reference.tree;
     let plan, capability;
     try { plan = await api("/api/workflow-templates/plan", { ...reference, goal: "", materials: "" }); }
     catch (error) { toast(error.message); return; }
@@ -660,7 +777,8 @@
     const key = draftKey(project, source);
     const previous = recall(key, {}) || {};
     if (previous.template) {
-      await templateDraft(project, source, { template: previous.template, version: previous.version }, selection);
+      const { template, version, tree } = previous;
+      await templateDraft(project, source, { template, version, tree }, selection);
       return;
     }
     let capable;
@@ -915,7 +1033,7 @@
             const { goal, materials, executor, connection, model, bindings } = task;
             const overrides = Object.fromEntries(Object.entries(bindings || {})
               .filter(([key]) => key !== "lead" && !task.inherited?.includes(key)));
-            await templateDraft(task.project, task.source, templateRef(plan), "",
+            await templateDraft(task.project, task.source, { ...templateRef(plan), tree: plan.tree }, "",
               { goal, materials, executor, connection, model, template: plan.id, bindings: overrides,
                 limits: task.limits, delegates: task.delegates, routing: task.routing });
           }
@@ -990,7 +1108,7 @@
     }
     function planChange(task, evt) {
       if (["permissions", "allow", "request"].includes(evt.actor)) return permissionEvent(task, evt);
-      const roles = task.workflow.nodes.filter(node => node.parent);
+      const roles = task.workflow.nodes.filter(node => node.parent && !node.custom);
       const name = key => localized(task.workflow.nodes.find(n => n.id === key), "role");
       if (evt.actor === "fallback") {
         const row = nodeRows.get(evt.role);

@@ -1316,3 +1316,66 @@ def test_desktop_task_copy_edit_reuse_template(client, chrome_page):
     assert page.eval("dialog.querySelector('[name=approval]').value") == "ask"
     assert page.eval("dialog.querySelectorAll('.workflow-route[data-depth=\"3\"]').length") > 0
     assert not page.exceptions
+
+
+def test_desktop_task_tree_edit_copy_move_and_reopen(client, chrome_page, request):
+    from test_workflow_m3 import PLAN, ACCEPT, responses
+
+    fake = responses(PLAN, "subtotal", "audit one", "audit two", "first", ACCEPT)
+    request.addfinalizer(fake.close)
+    session.write_settings({"provider": "openai-responses", "api_base": fake.url + "/v1", "auth": "none",
+                            "model": "gpt-test"})
+    session.set_trust(client.hub.cwd, False)
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('en'); void openSettings('workflows')")
+    page.wait_for("Boolean(document.querySelector('[data-template=task-division] .workflow-tree-editor'))")
+    page.eval("""const t = document.querySelector('[data-template=task-division]');
+        t.open = true;
+        const editor = t.querySelector('.workflow-preset');
+        editor.open = true;
+        editor.querySelector('input').value = 'Audit tree';
+        const inside = selector => editor.querySelector(selector);
+        const action = text => [...editor.querySelectorAll('.workflow-actions button')]
+            .find(button => button.textContent === text).click();
+        inside('[data-key=first]').click();
+        action('Add child');
+        const role = inside('input[type=text]');
+        role.value = 'Audit amounts';
+        role.dispatchEvent(new Event('input'));
+        inside('input[value=second]').click();""")
+    assert page.eval("inside('input[value=first]').disabled")
+    assert page.eval("inside('[data-key=extra1]').dataset.depth") == "3"
+    page.eval("action('Copy')")
+    assert page.eval("inside('input[value=second]').checked")
+    page.eval("""const parentPicker = inside('select[name=parent]');
+        parentPicker.value = 'lead';
+        parentPicker.dispatchEvent(new Event('change'));
+        action('Add sibling')""")
+    assert page.eval("inside('[data-key=extra2]').dataset.depth") == "2"
+    assert page.eval("inside('[data-key=extra3]').dataset.depth") == "2"
+    page.eval("action('Remove'); inside('form').requestSubmit()")
+    page.wait_for("document.querySelector('[data-template] summary').textContent.includes('Audit tree')")
+    assert "Audit amounts" in page.eval("document.querySelector('[data-template] [data-key=extra1]').textContent")
+    page.eval("document.querySelector('[data-template] button').click()")
+    page.wait_for("Boolean(dialog.querySelector('.workflow-plan-draft'))")
+    assert page.eval("dialog.querySelectorAll('.workflow-route').length") == 5
+    assert page.eval("dialog.querySelector('[data-node=extra1]').dataset.depth") == "3"
+    page.eval("dialog.querySelector('form').requestSubmit()")
+    page.wait_for("!dialog.open")
+    page.eval("document.querySelector('.workflow-from-chat').click()")
+    page.wait_for("dialog.open && Boolean(dialog.querySelector('[data-node=extra2]'))")
+    page.eval("""dialog.querySelector('textarea').value = 'Check invoice amounts';
+        dialog.querySelector('[name=parallel]').value = 1;
+        [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Run workflow').click()""")
+    page.wait_for("!dialog.open || dialog.querySelector('.workflow-error')?.textContent")
+    assert not page.eval("dialog.querySelector('.workflow-error')?.textContent")
+    page.wait_for("Boolean(document.querySelector('.workflow-approval button'))")
+    assert not fake.requests
+    page.eval("document.querySelector('.workflow-approval button').click()")
+    page.wait_for("document.querySelector('.workflow-view .workflow-output')?.textContent === 'final result'")
+    assert page.eval("document.querySelector('.workflow-progress').value") == 5
+    assert "Audit amounts" in str(fake.requests[2]["input"]) and "subtotal" in str(fake.requests[2]["input"])
+    assert len(fake.requests) == 6
+    assert not page.exceptions
