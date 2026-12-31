@@ -359,6 +359,37 @@ else:
     assert not page.exceptions
 
 
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_workflow_cards_fit_all_templates(client, chrome_page, language):
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval(f"freehandLanguage('{language}'); void openSettings('workflows')")
+    page.wait_for("document.querySelectorAll('.flow-card').length === 8")
+    title = "通用任务分工" if language == "zh" else "General task division"
+    assert page.eval("document.querySelector('[data-template=task-division] .flow-card strong').textContent") == title
+    for width in (390, 1280):
+        for expanded in (False, True):
+            page.eval(f"document.querySelectorAll('.workflow-template').forEach(c => c.open = {json.dumps(expanded)})")
+            page.set_viewport(width, 850)
+            assert page.eval("""[...document.querySelectorAll('.flow-card')].filter(card => {
+                const graph = card.querySelector('.flow-preview');
+                const nodes = [...graph.querySelectorAll('.flow-node')];
+                const paths = [...graph.querySelectorAll('path')];
+                const lines = card.parentNode.querySelectorAll('.workflow-template-nodes li');
+                const tips = paths.filter(p => p.getAttribute('d')).map(path => {
+                    const p = path.getPointAtLength(path.getTotalLength());
+                    return [p.x, p.y].join();
+                });
+                return new Set(tips).size !== paths.length || !nodes.at(-1).classList.contains('flow-lead') ||
+                    nodes.some((n, i) => !lines[i].textContent.startsWith(n.textContent)) ||
+                    card.scrollWidth > card.clientWidth || graph.scrollWidth > graph.clientWidth ||
+                    nodes.some(n => !n.clientWidth || n.scrollWidth > n.clientWidth ||
+                        n.scrollHeight > n.clientHeight) ||
+                    paths.length < nodes.length - 1 || paths.some(p => !p.getAttribute('d') || p.getTotalLength() < 15);
+            }).map(card => card.parentNode.dataset.template)""") == []
+
+
 def test_desktop_task_template_favorites_and_apply_preserve_draft(client, chrome_page):
     page = chrome_page
     page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
@@ -375,18 +406,6 @@ def test_desktop_task_template_favorites_and_apply_preserve_draft(client, chrome
         void openSettings('workflows');
     })()""")
     page.wait_for("document.querySelectorAll('.workflow-template').length === 8")
-    assert page.eval("""(() => {
-        const card = document.querySelector('[data-template=task-division]');
-        card.open = true;
-        const nodes = [...card.querySelectorAll('.flow-preview .flow-node')];
-        const lines = [...card.querySelectorAll('.workflow-template-nodes li')];
-        const paths = [...card.querySelectorAll('.flow-preview path')];
-        const tip = path => path.getPointAtLength(path.getTotalLength()).y;
-        const fits = nodes.every((node, i) => node.scrollWidth <= node.clientWidth &&
-            node.scrollHeight <= node.clientHeight && lines[i].textContent.startsWith(node.textContent));
-        card.open = false;
-        return fits && nodes[2].classList.contains('flow-lead') && tip(paths[0]) !== tip(paths[1]);
-    })()""")
     page.eval("""(() => {
         const select = (id) => document.querySelector('.workflow-template[data-template="' + id + '"]');
         for (const id of ['code-review', 'feature-delivery']) select(id).querySelector('button:nth-child(2)').click();

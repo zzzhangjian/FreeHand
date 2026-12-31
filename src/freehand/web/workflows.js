@@ -210,27 +210,89 @@
     return columns;
   }
 
-  function flowGraph(nodes, deps, label, edit = null, columns = flowColumns(nodes, deps)) {
-    const rows = Math.max(...columns.map(col => col.length));
-    const gap = edit ? 40 : 72;
-    let step = 156;
-    if (!edit) {
-      const context = document.createElement("canvas").getContext("2d");
-      context.font = "500 13px " + getComputedStyle(document.body).fontFamily;
-      const longest = Math.max(...nodes.map(node => context.measureText(label(node)).width));
-      step = gap + Math.min(220, Math.max(128, Math.ceil(longest) + 28));
-    }
-    const width = columns.length * step, height = rows * 54;
-    const graph = el("div", edit ? "flow-board" : "flow-preview");
+  function styleFlowNode(box, node, title) {
+    box.classList.add("flow-node");
+    if (node.kind) box.dataset.kind = node.kind;
+    if (node.gate) box.dataset.outcome = String(node.when);
+    box.classList.toggle("flow-lead", node.id === "lead");
+    box.title = title;
+  }
+
+  // Let translated labels wrap naturally. Route edges after layout so they follow the actual box sizes.
+  function flowPreview(columns, label) {
+    const graph = el("div", "flow-preview");
     const stage = el("div", "flow-stage");
-    if (edit) Object.assign(stage.style, { width: width + "px", height: height + "px" });
-    else {
-      stage.style.height = height + "px";
-      stage.style.maxWidth = (width * 1.25) + "px";
-      stage.style.setProperty("--columns", columns.length);
-    }
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    if (!edit) svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    stage.append(svg);
+    graph.append(stage);
+    const boxes = new Map(), edges = [];
+    const widest = Math.max(...columns.map(column => column.length));
+    const observer = new ResizeObserver(draw);
+    columns.forEach((column, rank) => {
+      const group = el("div", "flow-group");
+      for (const node of column) {
+        const box = el("span", "raw", label(node));
+        styleFlowNode(box, node, label(node));
+        boxes.set(node.id, { box, rank });
+        group.append(box);
+        observer.observe(box);
+        for (const id of node.dependencies) {
+          const path = document.createElementNS(svg.namespaceURI, "path");
+          edges.push({ path, from: id, to: node.id });
+          svg.append(path);
+        }
+      }
+      stage.append(group);
+    });
+    observer.observe(graph);
+    observer.observe(stage);
+    return graph;
+
+    function draw() {
+      if (!stage.clientWidth) return;
+      // Keep parallel tasks on one line so their edges never pass through another row.
+      const vertical = graph.clientWidth < columns.length * 148 &&
+        (widest <= 2 || graph.clientWidth >= widest * 100);
+      stage.classList.toggle("vertical", vertical);
+      const origin = stage.getBoundingClientRect();
+      const positions = new Map();
+      for (const [id, { box, rank }] of boxes) {
+        const rect = box.getBoundingClientRect();
+        const x = rect.left - origin.left, y = rect.top - origin.top;
+        positions.set(id, vertical
+          ? { rank, start: y, end: y + rect.height, side: x, size: rect.width }
+          : { rank, start: x, end: x + rect.width, side: y, size: rect.height });
+      }
+      const point = (x, y) => vertical ? y + " " + x : x + " " + y;
+      function port(edge, end, other) {
+        const box = positions.get(edge[end]);
+        const peers = edges.filter(e => e[end] === edge[end]);
+        peers.sort((a, b) => positions.get(a[other]).side - positions.get(b[other]).side);
+        return box.side + box.size * (peers.indexOf(edge) + 1) / (peers.length + 1);
+      }
+      for (const edge of edges) {
+        const a = positions.get(edge.from), b = positions.get(edge.to);
+        const x = a.end, to = b.start, mid = (x + to) / 2;
+        const y = port(edge, "from", "to"), target = port(edge, "to", "from");
+        const route = b.rank > a.rank + 1
+          ? `L${point(x + 8, y)} L${point(x + 8, 3)} L${point(to - 8, 3)} L${point(to - 8, target)} L`
+          : `C${point(mid, y)} ${point(mid, target)} `;
+        edge.path.setAttribute("d", `M${point(x, y)} ${route}${point(to, target)} ` +
+          `m${point(-5, -3)} l${point(5, 3)} ${point(-5, 3)}`);
+      }
+    }
+  }
+
+  function flowGraph(nodes, deps, label, edit) {
+    const columns = flowColumns(nodes, deps);
+    const rows = Math.max(...columns.map(col => col.length));
+    const gap = 40, step = 156;
+    const width = columns.length * step, height = rows * 54;
+    const graph = el("div", "flow-board");
+    const stage = el("div", "flow-stage");
+    Object.assign(stage.style, { width: width + "px", height: height + "px" });
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 " + width + " " + height);
     svg.setAttribute("aria-hidden", "true");
     stage.append(svg);
@@ -238,22 +300,15 @@
     columns.forEach((column, index) => column.forEach((n, row) => {
       const x = (index + .5) * step, y = (row + .5) * height / column.length;
       positions.set(n.id, { x, y });
-      const box = edit ? edit(n) : el("span", "raw", label(n));
-      box.classList.add("flow-node");
-      if (n.kind) box.dataset.kind = n.kind;
-      if (n.gate) box.dataset.outcome = String(n.when);
-      box.classList.toggle("flow-lead", n.id === "lead");
-      box.title = label(n);
+      const box = edit(n);
+      styleFlowNode(box, n, label(n));
       Object.assign(box.style, { left: x / width * 100 + "%", top: y / height * 100 + "%",
         width: (step - gap) / width * 100 + "%", height: 34 / height * 100 + "%" });
       stage.append(box);
     }));
     for (const node of nodes) {
       const end = positions.get(node.id);
-      const inputs = [...deps(node)];
-      if (!edit) inputs.sort((a, b) => positions.get(a).y - positions.get(b).y);
-      for (const [index, key] of inputs.entries()) {
-        const y = edit ? end.y : end.y + 28 * ((index + .5) / inputs.length - .5);
+      for (const key of deps(node)) {
         const start = positions.get(key);
         const x = start.x + (step - gap) / 2, to = end.x - (step - gap) / 2, mid = (x + to) / 2;
         const path = document.createElementNS(svg.namespaceURI, "path");
@@ -261,8 +316,8 @@
         path.dataset.to = node.id;
         // Route shortcuts above intermediate stages so lines never pass through a task.
         const route = end.x - start.x > step
-          ? `H${x + gap / 3} V5 H${to - gap / 3} V${y} H${to}`
-          : `C${mid} ${start.y} ${mid} ${y} ${to} ${y}`;
+          ? `H${x + gap / 3} V5 H${to - gap / 3} V${end.y} H${to}`
+          : `C${mid} ${start.y} ${mid} ${end.y} ${to} ${end.y}`;
         path.setAttribute("d", `M${x} ${start.y} ${route} m-5 -4 l5 4 -5 4`);
         svg.append(path);
       }
@@ -860,7 +915,7 @@
         const deps = n => n.dependencies;
         const columns = flowColumns(template.nodes, deps);
         const label = n => branchLabel(n, localized(n, "role"));
-        const preview = flowGraph(template.nodes, deps, label, null, columns);
+        const preview = flowPreview(columns, label);
         const info = tr("$1 levels · $2 nodes", template.max_depth, template.nodes.length);
         summary.append(name, preview, el("small", "muted", (position < 0 ? "" : "★ · ") + info));
         item.append(summary, el("p", "muted raw", localized(template, "example")),
