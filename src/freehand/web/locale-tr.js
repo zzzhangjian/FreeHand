@@ -1926,6 +1926,7 @@ export default {
   "Waiting for subtask": "Alt görev bekleniyor",
   "Review plan before execution": "Çalıştırmadan önce planı incele",
   "Lock executor": "Yürütücüyü kilitle",
+  "Delegated subtasks": "Devredilen alt görevler",
   "Delegate to": "Devret",
   "Reassign on failure": "Başarısızlıkta yeniden ata",
   "Allow one subtask": "Bir alt göreve izin ver",

@@ -1673,6 +1673,7 @@
     "Waiting for subtask": "等待子任务",
     "Review plan before execution": "执行前复核分工",
     "Lock executor": "锁定执行者",
+    "Delegated subtasks": "已委派子任务",
     "Delegate to": "委派给",
     "Reassign on failure": "失败后改派给",
     "Allow one subtask": "允许委派一个子任务",

@@ -1941,6 +1941,7 @@ export default {
   "Waiting for subtask": "Oczekiwanie na podzadanie",
   "Review plan before execution": "Sprawdź plan przed wykonaniem",
   "Lock executor": "Zablokuj wykonawcę",
+  "Delegated subtasks": "Delegowane podzadania",
   "Delegate to": "Deleguj do",
   "Reassign on failure": "Przydziel ponownie po błędzie",
   "Allow one subtask": "Zezwól na jedno podzadanie",

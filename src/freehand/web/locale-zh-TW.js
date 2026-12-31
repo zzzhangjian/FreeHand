@@ -1692,6 +1692,7 @@ export default {
   "Waiting for subtask": "等待子任務",
   "Review plan before execution": "執行前確認分工",
   "Lock executor": "鎖定執行者",
+  "Delegated subtasks": "已委派子任務",
   "Delegate to": "委派給",
   "Reassign on failure": "失敗後改派給",
   "Allow one subtask": "允許委派一個子任務",

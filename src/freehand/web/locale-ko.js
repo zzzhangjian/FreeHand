@@ -1752,6 +1752,7 @@ export default {
   "Waiting for subtask": "하위 작업 대기 중",
   "Review plan before execution": "실행 전 계획 검토",
   "Lock executor": "실행자 고정",
+  "Delegated subtasks": "위임한 하위 작업",
   "Delegate to": "위임 대상",
   "Reassign on failure": "실패 시 재할당",
   "Allow one subtask": "하위 작업 하나 허용",

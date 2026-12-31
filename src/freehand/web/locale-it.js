@@ -1976,6 +1976,7 @@ export default {
   "Waiting for subtask": "In attesa della sottoattività",
   "Review plan before execution": "Verifica il piano prima di eseguire",
   "Lock executor": "Blocca esecutore",
+  "Delegated subtasks": "Sottoattività delegate",
   "Delegate to": "Delega a",
   "Reassign on failure": "Riassegna in caso di errore",
   "Allow one subtask": "Consenti una sottoattività",

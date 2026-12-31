@@ -1748,6 +1748,7 @@ export default {
   "Waiting for subtask": "サブタスクを待機中",
   "Review plan before execution": "実行前に計画を確認",
   "Lock executor": "実行者を固定",
+  "Delegated subtasks": "委任したサブタスク",
   "Delegate to": "委任先",
   "Reassign on failure": "失敗時の再割り当て先",
   "Allow one subtask": "サブタスクを1件許可",

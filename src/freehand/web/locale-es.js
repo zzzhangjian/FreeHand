@@ -1952,6 +1952,7 @@ export default {
   "Waiting for subtask": "Esperando la subtarea",
   "Review plan before execution": "Revisar el plan antes de ejecutar",
   "Lock executor": "Bloquear ejecutor",
+  "Delegated subtasks": "Subtareas delegadas",
   "Delegate to": "Delegar en",
   "Reassign on failure": "Reasignar en caso de fallo",
   "Allow one subtask": "Permitir una subtarea",

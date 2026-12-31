@@ -1232,6 +1232,8 @@ def test_desktop_task_runs_other_templates(client, chrome_page, template, depth,
             assert page.eval(child + ".dataset.depth") == "3"
             assert "independent calculation" in page.eval(child + ".textContent")
             assert "child output" in page.eval(child + ".textContent")
+            counter = "document.querySelector('.workflow-delegation-count').textContent"
+            assert page.eval(counter) == "Delegated subtasks · 1"
         assert page.eval("document.querySelector('.workflow-progress').value") == count
         assert f"{len(steps)} / 16" in page.eval("document.querySelector('.workflow-approval').textContent")
         page.eval("document.querySelector('.workflow-navigation button').click()")

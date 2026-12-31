@@ -1992,6 +1992,7 @@ export default {
   "Waiting for subtask": "En attente de la sous-tâche",
   "Review plan before execution": "Vérifier le plan avant exécution",
   "Lock executor": "Verrouiller l’exécutant",
+  "Delegated subtasks": "Sous-tâches déléguées",
   "Delegate to": "Déléguer à",
   "Reassign on failure": "Réattribuer en cas d’échec",
   "Allow one subtask": "Autoriser une sous-tâche",

@@ -779,7 +779,9 @@
       close();
       input.focus();
     }));
-    panel.append(context, heading, actions, status, goal, materials, approval, nodes, toolStatus, out, usage);
+    const delegated = el("p", "workflow-delegation-count muted raw");
+    panel.append(context, heading, actions, status, goal, materials, approval, nodes, toolStatus,
+      delegated, out, usage);
     taskView.replaceChildren(panel);
     taskView.hidden = false;
     main.classList.add("workflow-open");
@@ -1108,6 +1110,8 @@
         const cost = task.result.cost_usd == null ? tr("Cost unknown") : "$" + task.result.cost_usd;
         spending.textContent = tr("Executor calls") + " " + used + " / " + task.limits.calls + " · " + cost;
       }
+      delegated.hidden = !task.delegates?.length;
+      if (!delegated.hidden) delegated.textContent = tr("Delegated subtasks") + " · " + task.children.length;
       out.textContent = task.result.output ?? text;
       if (task.result.error) usage.textContent = task.result.error;
       else if (task.result.usage) {

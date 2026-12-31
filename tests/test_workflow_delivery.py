@@ -257,10 +257,13 @@ def test_single_slot_delegation_inherits_route_and_resumes(client):
         task = finish(client, task)
         assert task["status"] == "completed", task["result"]
         assert [r["model"] for r in fake.requests] == ["lead", "worker", "lead", "worker", "worker", "lead"]
+        assert "Describe future assignments only" in str(fake.requests[0]["input"])
+        assert "scheduler completed your one delegation" in str(fake.requests[4]["input"])
         assert "verified totals" in str(fake.requests[4]["input"])
         assert '"assignment": "research"' in str(fake.requests[4]["input"])
         assert '"child_assignment": "check totals"' in str(fake.requests[4]["input"])
         assert "delegated_results" in str(fake.requests[5]["input"])
+        assert '"delegation_count": 1' in str(fake.requests[5]["input"])
         assert "accepted totals" in str(fake.requests[5]["input"])
         assert "comparison" not in str(fake.requests[3]["input"])
         replay = client.request(f"/api/tasks/{task['id']}?after={task['events'][-1]['seq']}")[1]
@@ -323,6 +326,7 @@ def test_both_contributors_can_delegate_without_holding_worker_slots(client):
         task = finish(client, task)
         assert task["status"] == "completed", task["result"]
         assert {c["parent"] for c in task["children"]} == {"first", "second"}
+        assert '"delegation_count": 2' in str(fake.requests[-1]["input"])
         assert len(fake.requests) == 8
     finally:
         fake.close()
@@ -413,5 +417,17 @@ else:
         assert task["status"] == "completed", task
         assert task["children"][0]["binding"]["executor"] == "claude"
         assert "checked by child" in str(fake.requests[-1]["input"])
+    finally:
+        fake.close()
+
+
+def test_delegation_permission_and_worker_claims_do_not_count_as_dispatches(client):
+    steps = ['{"first":"research","second":"compare"}', "I delegated twice", "comparison", ACCEPT]
+    fake = FakeResponses([[say(s)] for s in steps])
+    try:
+        task = start(client, fake, "task-division", approval="full", delegates=["first"], limits={"parallel": 1})
+        task = finish(client, task)
+        assert task["status"] == "completed" and task["children"] == []
+        assert '"delegation_count": 0' in str(fake.requests[-1]["input"])
     finally:
         fake.close()

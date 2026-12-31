@@ -1921,6 +1921,7 @@ export default {
   "Waiting for subtask": "Đang chờ tác vụ con",
   "Review plan before execution": "Xem lại kế hoạch trước khi chạy",
   "Lock executor": "Khóa trình thực thi",
+  "Delegated subtasks": "Tác vụ con đã ủy quyền",
   "Delegate to": "Ủy quyền cho",
   "Reassign on failure": "Giao lại khi thất bại",
   "Allow one subtask": "Cho phép một tác vụ con",

@@ -1942,6 +1942,7 @@ export default {
   "Waiting for subtask": "Menunggu subtugas",
   "Review plan before execution": "Tinjau rencana sebelum eksekusi",
   "Lock executor": "Kunci pelaksana",
+  "Delegated subtasks": "Subtugas yang didelegasikan",
   "Delegate to": "Delegasikan ke",
   "Reassign on failure": "Alihkan jika gagal",
   "Allow one subtask": "Izinkan satu subtugas",
