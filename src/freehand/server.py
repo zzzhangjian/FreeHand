@@ -1605,6 +1605,9 @@ class Handler(BaseHTTPRequestHandler):
             return hub.tasks.start(cwd, data, source=source)
         if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "stop":
             return hub.tasks.stop(parts[2])
+        if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "review":
+            hub.tasks.review(parts[2])
+            return {"ok": True}
         if parts == ["api", "task-executors", "probe"]:
             model = data.get("pi_model", "")
             if not isinstance(model, str) or len(model) > 1000 or model.lstrip().startswith("-") or "\0" in model:

@@ -1878,4 +1878,5 @@ export default {
   "Sign-in status unverified": "Chưa xác minh trạng thái đăng nhập",
   "Select a model to check Pi credentials": "Chọn mẫu mô hình để kiểm tra thông tin xác thực của Pi",
   "Check versions and credentials": "Kiểm tra phiên bản và thông tin xác thực",
+  "Materials": "Tài liệu",
 };

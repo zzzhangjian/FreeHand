@@ -1710,4 +1710,5 @@ export default {
   "Sign-in status unverified": "サインイン状態は未確認です",
   "Select a model to check Pi credentials": "モデルを選択して Pi の認証情報を確認",
   "Check versions and credentials": "バージョンと認証情報を確認",
+  "Materials": "資料",
 };

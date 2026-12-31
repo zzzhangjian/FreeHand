@@ -59,6 +59,11 @@ def test_project_index_and_source_conversation(client, tmp_path):
     path = f"/api/tasks/{body['id']}"
     wait_until(lambda: client.request(path)[1]["status"] == "completed")
     assert workflows.Tasks().detail(body["id"])["result"]["output"].startswith("Sample review")
+    assert client.request("/api/state")[1]["task_groups"][str(folder)]["items"][0]["review_since"]
+    assert client.request(path + "/review", {}, token=False)[0] == 403
+    assert client.request(path + "/review", {})[0] == 200
+    assert client.request(path + "/review", {})[0] == 200
+    assert client.request(path)[1]["review_since"] is None
 
 
 def test_task_pages_filter_before_slicing_and_keep_active_tasks_visible(client, tmp_path):
@@ -118,7 +123,8 @@ def test_model_only_uses_the_selected_connection_without_tools(client, service):
                                             "default": {"config": {"model": "other"}, "name": "Other"}},
                             "active_connection": "default", "model": "other"})
     before = session.settings_path().read_bytes()
-    body = goal(executor="model", connection="review", model=config["model"], no_project=True)
+    body = goal(executor="model", connection="review", model=config["model"], no_project=True,
+                materials="Only the selected excerpt.")
     try:
         status, task = client.request("/api/tasks", body)
         assert status == 200, task
@@ -132,7 +138,13 @@ def test_model_only_uses_the_selected_connection_without_tools(client, service):
         assert wire["model"] == config["model"] and wire["tools"] == []
         items = wire.get("input") or wire["messages"]
         assert [item["role"] for item in items if item["role"] != "system"] == ["user"]
-        assert body["goal"] in str(items[-1])
+        user_item = items[-1]
+        content = user_item["content"]
+        if isinstance(content, list):
+            content = content[0]["text"]
+        assert content == body["goal"] + "\n\nMaterials:\n" + body["materials"]
+        assert task["materials"] == body["materials"]
+        assert client.request("/api/tasks", {**body, "materials": "x" * 32_000})[0] == 400
         assert session.settings_path().read_bytes() == before
     finally:
         fake.close()

@@ -1933,4 +1933,5 @@ export default {
   "Sign-in status unverified": "Stato di accesso non verificato",
   "Select a model to check Pi credentials": "Seleziona un modello per verificare le credenziali di Pi",
   "Check versions and credentials": "Verifica versioni e credenziali",
+  "Materials": "Materiali",
 };

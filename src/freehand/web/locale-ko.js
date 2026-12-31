@@ -1714,4 +1714,5 @@ export default {
   "Sign-in status unverified": "로그인 상태가 확인되지 않음",
   "Select a model to check Pi credentials": "Pi 자격 증명을 확인할 모델을 선택하세요",
   "Check versions and credentials": "버전 및 자격 증명 확인",
+  "Materials": "자료",
 };

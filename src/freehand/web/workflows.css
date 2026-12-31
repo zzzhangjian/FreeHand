@@ -11,6 +11,7 @@
   border: 1px solid var(--hair); border-radius: var(--radius-s);
 }
 .workflow-form textarea { min-height: 110px; resize: vertical; }
+.workflow-form .workflow-materials { min-height: 72px; }
 .workflow-form [hidden] { display: none; }
 .workflow-dialog { width: min(540px, 92vw); }
 .workflow-form > button { justify-self: end; }
@@ -26,4 +27,12 @@
 .workflow-row > svg { width: 15px; flex: none; color: var(--muted); }
 .workflow-count { flex: none; font-size: var(--text-xs); }
 .workflow-count[aria-pressed="true"] { background: var(--press); }
+.workflow-review { flex: none; font-size: var(--text-xs); }
+.workflow-preview-text {
+  max-height: 240px; overflow: auto; margin: 8px 0 0; padding: 10px; white-space: pre-wrap;
+  overflow-wrap: anywhere; background: var(--fill); border-radius: var(--radius-s); font: inherit;
+}
+.workflow-preview-text:empty { display: none; }
+.workflow-review-project { display: block; overflow: hidden; text-overflow: ellipsis; }
+.workflow-inbox-review { margin-block-end: 12px; }
 .workflow-probes { margin-block: 8px; padding-inline-start: 20px; overflow-wrap: anywhere; }

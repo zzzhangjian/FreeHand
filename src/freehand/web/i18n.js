@@ -1635,6 +1635,7 @@
     "Sign-in status unverified": "登录状态未验证",
     "Select a model to check Pi credentials": "请选择模型以检查 Pi 凭据",
     "Check versions and credentials": "检查版本和凭据",
+    "Materials": "材料",
   };
 
   // Match preformatted UI labels only. New dynamic labels should use tr(key, ...values) directly.

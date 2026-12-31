@@ -1899,4 +1899,5 @@ export default {
   "Sign-in status unverified": "Nie zweryfikowano stanu logowania",
   "Select a model to check Pi credentials": "Wybierz model, aby sprawdzić dane logowania Pi",
   "Check versions and credentials": "Sprawdź wersje i dane logowania",
+  "Materials": "Materiały",
 };

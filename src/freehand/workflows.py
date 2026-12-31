@@ -24,6 +24,7 @@ from freehand.workbench import WorkbenchError
 ACTIVE = ("running", "stopping")
 INPUT_LIMIT = 32_000
 PAGE_SIZE = 60
+MATERIAL_SEPARATOR = "\n\nMaterials:\n"
 TOOLS = {
     "codex": (("exec", "--help"), ("--json", "--model")),
     "claude": (("--help",), ("--print", "--output-format")),
@@ -195,6 +196,8 @@ class Tasks:
                     input TEXT NOT NULL, result TEXT NOT NULL)""")
                 db.execute("""CREATE TABLE IF NOT EXISTS task_events (
                     seq INTEGER PRIMARY KEY, task TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS task_notifications (
+                    task TEXT PRIMARY KEY, finished REAL NOT NULL)""")
                 db.execute("CREATE INDEX IF NOT EXISTS task_events_seq ON task_events(task, seq)")
                 db.execute("CREATE INDEX IF NOT EXISTS tasks_project_created ON tasks(project, created DESC)")
                 if version == 0:
@@ -211,7 +214,8 @@ class Tasks:
         status = row["status"]
         if status in ACTIVE and row["owner"] != self.owner:
             status = "unconfirmed"
-        return {"id": row["id"], "project": row["project"] or None, "created": row["created"],
+        notification = {"review_since": row["finished"]} if "finished" in row.keys() else {}
+        return {"id": row["id"], "project": row["project"] or None, "created": row["created"], **notification,
                 "title": row["title"], "status": status, "source": row["source"],
                 **({**json.loads(row["input"]), "depth": 1, "result": json.loads(row["result"])} if detail else {})}
 
@@ -252,7 +256,8 @@ class Tasks:
                            count(*) OVER (PARTITION BY project) AS total
                     FROM tasks
                 )
-                SELECT * FROM ranked WHERE position <= ? OR live ORDER BY created DESC, id DESC
+                SELECT ranked.*, n.finished FROM ranked LEFT JOIN task_notifications n ON ranked.id = n.task
+                WHERE position <= ? OR live OR n.finished IS NOT NULL ORDER BY created DESC, id DESC
             """, (self.owner, *ACTIVE, PAGE_SIZE))
             for row in rows:
                 group = groups.setdefault(row["project"], {"items": [], "active": 0, "count": row["total"]})
@@ -263,7 +268,8 @@ class Tasks:
     def detail(self, tid: str, after: int = 0) -> dict:
         with self.connect() as db:
             db.execute("BEGIN")
-            row = db.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone()
+            row = db.execute("""SELECT tasks.*, n.finished FROM tasks
+                                LEFT JOIN task_notifications n ON tasks.id = n.task WHERE id = ?""", (tid,)).fetchone()
             if row is None:
                 raise TaskError("Task not found.", 404)
             events = db.execute("SELECT seq, kind, data FROM task_events WHERE task = ? AND seq > ? ORDER BY seq",
@@ -271,12 +277,22 @@ class Tasks:
             return {**self.public(row, True), "events": [
                 {"seq": evt["seq"], "kind": evt["kind"], **json.loads(evt["data"])} for evt in events]}
 
+    def review(self, tid: str) -> None:
+        with self.connect() as db:
+            db.execute("DELETE FROM task_notifications WHERE task = ?", (tid,))
+
     def start(self, cwd: Path | None, body: dict, *, source: str | None = None) -> dict:
         tid, goal, executor = body.get("id"), body.get("goal"), body.get("executor")
         if not isinstance(tid, str) or not re.fullmatch(r"[a-fA-F0-9-]{36}", tid):
             raise TaskError("Invalid task ID.")
         if not isinstance(goal, str) or not 0 < len(goal.strip()) <= INPUT_LIMIT:
             raise TaskError(f"Enter a goal of 1–{INPUT_LIMIT} characters.")
+        materials = body.get("materials", "")
+        if not isinstance(materials, str):
+            raise TaskError("Task materials must be text.")
+        materials = materials.strip()
+        if materials and len(goal.strip() + MATERIAL_SEPARATOR + materials) > INPUT_LIMIT:
+            raise TaskError(f"The goal and materials must fit within {INPUT_LIMIT} characters.")
         if (executor not in ("demo", "model", "freehand", *EXTERNAL)
                 or type(body.get("depth", 1)) is not int or body.get("depth", 1) != 1):
             raise TaskError("Choose a supported single-layer executor.", 409)
@@ -291,6 +307,8 @@ class Tasks:
             model = models[0]
         model = model or None
         data = {"goal": goal.strip(), "executor": executor, "connection": connection, "model": model, "source": source}
+        if materials:
+            data["materials"] = materials
         saved, project = json.dumps(data, sort_keys=True), str(cwd) if cwd else ""
         with self.lock:
             with self.connect() as db:
@@ -371,7 +389,10 @@ class Tasks:
                 raise Cancelled()
             if runner:
                 timer.start()
-                result = runner.run_task(data["goal"], emit, tool)
+                prompt = data["goal"]
+                if data.get("materials"):
+                    prompt += MATERIAL_SEPARATOR + data["materials"]
+                result = runner.run_task(prompt, emit, tool)
                 if result.get("error"):
                     status = "failed"
                 if len(result.get("output", "")) > OUTPUT_LIMIT:
@@ -410,6 +431,8 @@ class Tasks:
             with self.connect() as db:
                 db.execute("UPDATE tasks SET status = ?, result = ? WHERE id = ?", (status, json.dumps(result), tid))
                 self.event(db, tid, "status", {"status": status})
+                if status in ("completed", "failed"):
+                    db.execute("INSERT INTO task_notifications VALUES (?, ?)", (tid, time.time()))
             self.running.pop(tid)
 
     def stop(self, tid: str) -> dict:

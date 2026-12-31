@@ -39,6 +39,15 @@
 
   function projectStatus(head, tools, project) {
     if (!enabled()) return;
+    const pending = group(project).items.filter((task) => task.review_since);
+    if (pending.length) {
+      const review = button(tr("Needs review: $1", pending.length), (event) => {
+        event.stopPropagation();
+        if (pending.length === 1) void show(pending[0].id);
+        else openDrawer("workflow", tr("Needs review"), [], [reviewRows(pending)]);
+      }, "chip workflow-review");
+      head.insertBefore(review, tools);
+    }
     const count = runningCount(project);
     if (!count) return;
     const filter = button(tr("$1 running", count), (event) => {
@@ -55,6 +64,7 @@
   function taskRow(task) {
     const row = button("", () => show(task.id), "row workflow-row");
     row.dataset.task = task.id;
+    row.classList.toggle("unread", Boolean(task.review_since));
     if (task.id === currentTask) {
       row.classList.add("current");
       row.setAttribute("aria-current", "page");
@@ -64,11 +74,32 @@
     return row;
   }
 
+  function pendingTasks() {
+    if (!enabled()) return [];
+    return Object.values(view.overview?.task_groups || {}).flatMap(({ items }) => items)
+      .filter((task) => task.review_since)
+      .sort((a, b) => b.review_since - a.review_since);
+  }
+
+  function reviewRows(tasks) {
+    const rows = el("div", "workflow-panel");
+    for (const task of tasks) {
+      const row = taskRow(task);
+      row.querySelector(".name").append(el("small", "muted raw workflow-review-project",
+        task.project?.split(/[/\\]/).at(-1) || tr("No project")));
+      rows.append(row);
+    }
+    return rows;
+  }
+
   function forProject(project) {
     if (!enabled()) return [];
     const items = group(project).items, running = items.filter((task) => active(task.status));
-    const shown = runningOnly(project) ? running : [...running, ...items.filter((t) => !active(t.status)).slice(0, 8)];
-    return shown.map((task) => ({ date: task.created, priority: active(task.status) ? 1 : 3,
+    const pending = items.filter((task) => task.review_since);
+    const recent = items.filter((task) => !active(task.status) && !task.review_since).slice(0, 8);
+    const shown = runningOnly(project) ? running : [...pending, ...running, ...recent];
+    return shown.map((task) => ({ date: task.review_since || task.created,
+      priority: task.review_since ? 0 : active(task.status) ? 1 : 3,
       draw: () => taskRow(task) }));
   }
 
@@ -127,9 +158,12 @@
       const title = el("h2", "", "New task"), form = el("form", "workflow-form");
       box.setAttribute("aria-label", tr("New task"));
       const goal = el("textarea");
-      goal.value = previous.goal || selection;
+      goal.value = previous.goal || "";
       goal.maxLength = 32_000;
       goal.required = true;
+      const materials = el("textarea", "workflow-materials");
+      materials.value = previous.materials ?? selection;
+      materials.maxLength = 32_000;
       const mode = el("select"), profile = el("select"), model = el("input"), externalModel = el("input");
       const option = (value, label) => {
         const o = el("option", "", label); o.value = value; return o;
@@ -161,9 +195,13 @@
       const externalField = field("Model (optional)", externalModel);
       const describe = el("p", "muted");
       const run = el("button", "btn ink", "Run task");
+      const preview = el("details", "workflow-preview"), recipient = el("p", "muted raw");
+      const previewText = el("pre", "workflow-preview-text raw");
+      preview.append(el("summary", "", "Preview"), recipient, previewText);
       let submitting = false;
       run.type = "submit";
-      const payload = () => ({ id, goal: goal.value, executor: mode.value, connection: profile.value,
+      const payload = () => ({ id, goal: goal.value, materials: materials.value, executor: mode.value,
+        connection: profile.value,
         model: (external.includes(mode.value) ? externalModel : model).value.trim(),
         source, ...(project === null ? { no_project: true } : { cwd: project }) });
       const sync = () => {
@@ -184,11 +222,16 @@
           unavailable: "The selected executor is unavailable. Check its configuration.",
         };
         describe.textContent = tr(descriptions[unavailable ? "unavailable" : mode.value]);
+        const target = local ? profile.selectedOptions[0]?.textContent : tr(executors[mode.value]);
+        const chosenModel = (local ? model : externalModel).value.trim();
+        recipient.textContent = [target, chosenModel].filter(Boolean).join(" · ");
+        previewText.textContent = mode.value === "demo" ? "" : goal.value.trim()
+          + (materials.value.trim() ? "\n\nMaterials:\n" + materials.value.trim() : "");
       };
       const remember = () => keep(key, payload());
-      form.addEventListener("input", remember);
+      form.addEventListener("input", () => { sync(); remember(); });
       mode.addEventListener("change", () => { externalModel.value = ""; sync(); remember(); });
-      profile.addEventListener("change", () => { model.value = defaultModel(); remember(); });
+      profile.addEventListener("change", () => { model.value = defaultModel(); sync(); remember(); });
       const probes = el("details"), items = el("ul", "workflow-probes");
       const drawProbes = (tools) => items.replaceChildren(...tools.map((tool) => {
         const status = tr({ detected: "Detected", missing: "Missing", probe_failed: "Version check failed",
@@ -223,8 +266,8 @@
       const error = el("div", "workflow-error");
       error.setAttribute("role", "alert");
       sync();
-      form.append(field("Task goal", goal), field("Executor", mode), modelFields, externalField, describe, probes,
-        error, run);
+      form.append(field("Task goal", goal), field("Materials", materials), field("Executor", mode), modelFields,
+        externalField, describe, probes, preview, error, run);
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         if (run.disabled) return;
@@ -254,6 +297,9 @@
     const panel = el("div", "workflow-panel"), status = el("p", "muted");
     status.setAttribute("role", "status");
     const goal = el("p", "workflow-goal raw"), out = el("pre", "workflow-output raw"), usage = el("p", "muted");
+    const materials = el("details", "workflow-preview"), materialText = el("pre", "workflow-preview-text raw");
+    materials.hidden = true;
+    materials.append(el("summary", "", "Materials"), materialText);
     const toolStatus = el("p", "muted workflow-tool");
     toolStatus.hidden = true;
     const stop = button("Stop task", async () => {
@@ -267,7 +313,7 @@
       close();
       input.focus();
     }));
-    panel.append(context, heading, actions, status, goal, toolStatus, out, usage);
+    panel.append(context, heading, actions, status, goal, materials, toolStatus, out, usage);
     taskView.replaceChildren(panel);
     taskView.hidden = false;
     main.classList.add("workflow-open");
@@ -281,6 +327,8 @@
       heading.textContent = task.title;
       context.textContent = task.project || tr("No project");
       goal.textContent = task.goal;
+      materials.hidden = !task.materials;
+      materialText.textContent = task.materials || "";
       for (const evt of task.events) {
         if (evt.seq <= after) continue;
         after = evt.seq;
@@ -318,7 +366,13 @@
       if (task) {
         failed = false;
         render(task);
-        if (!active(task.status)) { pollOverview(true); break; }
+        if (!active(task.status)) {
+          if (task.review_since && !document.hidden) {
+            await api(`/api/tasks/${id}/review`, {}).catch((error) => toast(error.message));
+          }
+          pollOverview(true);
+          break;
+        }
       }
       await new Promise((resolve) => setTimeout(resolve, failed ? 2000 : 350));
     }
@@ -334,14 +388,19 @@
     drawSessions();
   }
 
-  const fromChat = button("New task", () => draft(view.session ? view.state?.project ?? null : place() ?? null,
-    view.session, selection),
-    "chip workflow-from-chat");
   let selection = "";
-  fromChat.addEventListener("pointerdown", () => {
+  const selectedText = () => {
     const selected = window.getSelection();
-    selection = selected && log.contains(selected.anchorNode) && log.contains(selected.focusNode)
+    return selected && log.contains(selected.anchorNode) && log.contains(selected.focusNode)
       ? selected.toString().slice(0, 32_000) : "";
+  };
+  const fromChat = button("New task", () => {
+    const materials = selection || selectedText();
+    selection = "";
+    void draft(view.session ? view.state?.project ?? null : place() ?? null, view.session, materials);
+  }, "chip workflow-from-chat");
+  fromChat.addEventListener("pointerdown", () => {
+    selection = selectedText();
   });
   const related = button("Related tasks", () => history(view.state?.project ?? null, view.session),
     "chip workflow-related");
@@ -353,6 +412,6 @@
   };
   addEventListener("freehand-state", controls);
   window.freehandTasks = { enabled, newMenu, projectStatus, runningOnly, forProject, appendHistory, searchRows,
-    controls, close };
+    controls, close, pendingTasks, reviewRows };
   controls();
 })();

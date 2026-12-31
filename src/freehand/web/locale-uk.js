@@ -1897,4 +1897,5 @@ export default {
   "Sign-in status unverified": "Стан входу не перевірено",
   "Select a model to check Pi credentials": "Виберіть модель для перевірки облікових даних Pi",
   "Check versions and credentials": "Перевірити версії та облікові дані",
+  "Materials": "Матеріали",
 };

@@ -922,6 +922,8 @@
       const pageSize = 50;
       let limit = pageSize;
       const cards = new Map(), list = el("div", "act-list"), tabs = el("div", "wb-tabs act-tabs");
+      const workflowReview = el("section", "workflow-inbox-review");
+      let workflowReviewKey = "";
       const bar = el("div", "act-bar"), all = el("button", "btn act-all", tr("Mark all reviewed"));
       const more = button(tr("More…"), () => {
         const matches = items.filter(tests[filter]);
@@ -1087,11 +1089,20 @@
         if (first || (filter === "answers" && !answers)) {
           filter = answers ? "answers" : !items.some(tests.running) && items.some(unread) ? "unread" : "running";
         }
-        if (first) body.replaceChildren(bar, list, more);
+        if (first) body.replaceChildren(workflowReview, bar, list, more);
         first = false;
         draw();
       };
       const draw = () => {
+        const pending = window.freehandTasks?.pendingTasks() || [];
+        const key = pending.map((task) => task.id).join(",");
+        workflowReview.hidden = !pending.length;
+        if (key !== workflowReviewKey) {
+          workflowReviewKey = key;
+          workflowReview.replaceChildren();
+          if (pending.length) workflowReview.append(el("h3", "", tr("Tasks")),
+            window.freehandTasks.reviewRows(pending));
+        }
         const matches = items.filter(tests[filter]);
         const shown = matches.slice(0, limit);
         more.hidden = matches.length <= limit;

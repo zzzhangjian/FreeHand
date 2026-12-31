@@ -1899,4 +1899,5 @@ export default {
   "Sign-in status unverified": "Status masuk belum diverifikasi",
   "Select a model to check Pi credentials": "Pilih model untuk memeriksa kredensial Pi",
   "Check versions and credentials": "Periksa versi dan kredensial",
+  "Materials": "Materi",
 };

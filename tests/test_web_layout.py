@@ -246,6 +246,111 @@ def test_desktop_task_history_loads_older_project_tasks(client, chrome_page):
     assert not page.exceptions
 
 
+def test_desktop_task_two_project_review_materials_and_stop(client, chrome_page, monkeypatch, tmp_path):
+    from freehand import workflows
+    from test_workflows import fake_cli
+
+    project_a = str(client.hub.cwd)
+    folder_b = tmp_path / "second-project"
+    folder_b.mkdir()
+    project_b = str(folder_b.resolve())
+    session.set_trust(folder_b, False)
+    sid_a = wb.create(client)
+    sid_b = client.request("/api/sessions", {"cwd": project_b})[1]["id"]
+    release = tmp_path / "finish-second-task"
+    expected = "Review B\n\nMaterials:\nSelected B evidence"
+    fake_cli(monkeypatch, tmp_path, f"""
+import json, sys, time
+from pathlib import Path
+prompt = sys.stdin.read()
+if prompt == {expected!r}:
+    while not Path({str(release)!r}).exists():
+        time.sleep(0.02)
+    print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": "B finished"}}}}))
+    print(json.dumps({{"type": "turn.completed"}}))
+else:
+    assert prompt == "Review A"
+    time.sleep(45)
+""")
+    monkeypatch.setattr(workflows, "agent_binary", lambda name: "codex" if name == "codex" else None)
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, sid_a)
+    page.eval("freehandLanguage('en')")
+
+    def open_task_form():
+        page.eval("document.querySelector('.workflow-from-chat').click()")
+        page.wait_for("dialog.open && Boolean(dialog.querySelector('.workflow-form'))")
+
+    def set_goal(goal):
+        page.eval(f"""(() => {{const form = dialog.querySelector('form');
+            form.querySelector('select').value = 'codex';
+            form.querySelector('select').dispatchEvent(new Event('change'));
+            const goal = form.querySelector('textarea');
+            goal.value = {json.dumps(goal)};
+            goal.dispatchEvent(new Event('input', {{bubbles: true}}));}})()""")
+
+    def open_chat(sid):
+        page.eval(f"openSession({json.dumps(sid)})")
+        page.wait_for(f"view.session === {json.dumps(sid)} && document.querySelector('.workflow-view').hidden")
+
+    open_task_form()
+    set_goal("Review A")
+    page.eval("dialog.querySelector('form').requestSubmit()")
+    page.wait_for("!document.querySelector('.workflow-view').hidden")
+    open_chat(sid_a)
+    open_task_form()
+    set_goal("Keep A's next draft")
+    page.eval("dialog.close()")
+
+    open_chat(sid_b)
+    page.eval("""const line = el('p', 'say', 'Selected B evidence');
+        log.append(line);
+        const range = document.createRange();
+        range.selectNodeContents(line);
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+        document.querySelector('.workflow-from-chat').dispatchEvent(new PointerEvent('pointerdown'));""")
+    open_task_form()
+    set_goal("Review B")
+    assert page.eval("dialog.querySelector('.workflow-materials').value") == "Selected B evidence"
+    page.eval("dialog.querySelector('.workflow-preview').open = true")
+    assert page.eval("dialog.querySelector('.workflow-preview .muted').textContent") == "Codex"
+    assert page.eval("dialog.querySelector('.workflow-preview pre').textContent") == expected
+    page.eval("dialog.querySelector('form').requestSubmit()")
+    page.wait_for("!document.querySelector('.workflow-view').hidden")
+    groups = client.request("/api/state")[1]["task_groups"]
+    assert groups[project_a]["active"] == groups[project_b]["active"] == 1
+    task_a, task_b = (groups[project]["items"][0]["id"] for project in (project_a, project_b))
+
+    open_chat(sid_a)
+    page.eval(f"view.folded.add({json.dumps(project_b)}); drawSessions()")
+    release.touch()
+    page.wait_for("document.querySelector('.proj:not(.open) .workflow-review')?.textContent.includes('1')")
+    page.wait_for("document.querySelector('#inbox .badge.unread')?.textContent === '1'")
+    page.eval("document.querySelector('#inbox').click()")
+    page.wait_for("Boolean(document.querySelector('.workflow-inbox-review [data-task]'))")
+    assert page.eval("document.querySelector('.workflow-inbox-review [data-task]').dataset.task") == task_b
+    page.eval("document.querySelector('.workflow-inbox-review [data-task]').click()")
+    page.wait_for("document.querySelector('.workflow-output')?.textContent === 'B finished'")
+    page.wait_for("document.querySelector('#inbox .badge.unread').hidden")
+    assert client.request(f"/api/tasks/{task_b}")[1]["materials"] == "Selected B evidence"
+    assert client.request(f"/api/tasks/{task_b}")[1]["review_since"] is None
+
+    open_chat(sid_a)
+    open_task_form()
+    assert page.eval("dialog.querySelector('textarea').value") == "Keep A's next draft"
+    page.eval("dialog.close()")
+    page.eval(f"document.querySelector('[data-task={json.dumps(task_a)}]').click()")
+    page.wait_for("document.querySelector('.workflow-actions button:first-child')?.checkVisibility()")
+    page.eval("document.querySelector('.workflow-actions button:first-child').click()")
+    page.wait_for("document.querySelector('.workflow-panel [role=status]')?.textContent.includes('Stopped')")
+    result = client.request(f"/api/tasks/{task_a}")[1]
+    assert [e["status"] for e in result["events"] if e["kind"] == "status"] == ["running", "stopping", "stopped"]
+    assert result["review_since"] is None
+    assert not page.exceptions
+
+
 def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, chrome_page):
     from test_no_project import record
 

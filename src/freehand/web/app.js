@@ -4307,7 +4307,7 @@ function setupSection(id) {
 // Pinned sessions can appear both in their group and at the top of the sidebar.
 function drawActivity() {
   const counted = new Set();
-  let answers = 0, running = 0, unread = 0;
+  let answers = 0, running = 0, unread = window.freehandTasks?.pendingTasks().length || 0;
   for (const s of activityRows(view.overview)) {
     if (counted.has(s.id)) continue;
     counted.add(s.id);

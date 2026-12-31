@@ -1910,4 +1910,5 @@ export default {
   "Sign-in status unverified": "Estado de inicio de sesión sin verificar",
   "Select a model to check Pi credentials": "Selecciona un modelo para comprobar las credenciales de Pi",
   "Check versions and credentials": "Comprobar versiones y credenciales",
+  "Materials": "Materiales",
 };

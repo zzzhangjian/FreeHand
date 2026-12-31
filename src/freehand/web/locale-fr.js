@@ -1949,4 +1949,5 @@ export default {
   "Sign-in status unverified": "État de connexion non vérifié",
   "Select a model to check Pi credentials": "Choisissez un modèle pour vérifier les identifiants de Pi",
   "Check versions and credentials": "Vérifier les versions et les identifiants",
+  "Materials": "Documents",
 };

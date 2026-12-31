@@ -1654,4 +1654,5 @@ export default {
   "Sign-in status unverified": "登入狀態尚未驗證",
   "Select a model to check Pi credentials": "請選擇模型以檢查 Pi 憑證",
   "Check versions and credentials": "檢查版本與憑證",
+  "Materials": "材料",
 };

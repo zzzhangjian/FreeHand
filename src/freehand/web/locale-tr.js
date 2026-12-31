@@ -1884,4 +1884,5 @@ export default {
   "Sign-in status unverified": "Oturum durumu doğrulanmadı",
   "Select a model to check Pi credentials": "Pi kimlik bilgilerini denetlemek için model seçin",
   "Check versions and credentials": "Sürümleri ve kimlik bilgilerini denetle",
+  "Materials": "Materyaller",
 };
