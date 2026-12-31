@@ -1688,6 +1688,8 @@ export default {
   "Node limit": "節點上限",
   "Bots & Agents": "Bots 與代理程式",
   "Drag a task onto another to run it first.": "將任務拖到另一個任務上，讓前者先執行。",
+  "Workflow designer": "工作流程設計器",
+  "Auto layout": "自動配置",
   "Workflow lead": "工作流程主執行者",
   "Run limits": "執行限制",
   "Cost unknown": "費用未知",

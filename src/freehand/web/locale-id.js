@@ -1937,6 +1937,8 @@ export default {
   "Node limit": "Batas simpul",
   "Bots & Agents": "Bots & Agents",
   "Drag a task onto another to run it first.": "Seret tugas ke tugas lain agar dijalankan lebih dulu.",
+  "Workflow designer": "Perancang alur kerja",
+  "Auto layout": "Tata letak otomatis",
   "Workflow lead": "Pemimpin alur kerja",
   "Run limits": "Batas eksekusi",
   "Cost unknown": "Biaya tidak diketahui",

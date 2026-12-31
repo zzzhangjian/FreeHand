@@ -1935,6 +1935,8 @@ export default {
   "Node limit": "Ліміт вузлів",
   "Bots & Agents": "Bots & Agents",
   "Drag a task onto another to run it first.": "Перетягніть завдання на інше, щоб виконати його першим.",
+  "Workflow designer": "Конструктор процесів",
+  "Auto layout": "Автокомпонування",
   "Workflow lead": "Керівник процесу",
   "Run limits": "Обмеження запуску",
   "Cost unknown": "Вартість невідома",

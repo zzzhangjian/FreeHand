@@ -1934,6 +1934,8 @@ export default {
   "Node limit": "Limite de nós",
   "Bots & Agents": "Bots & Agents",
   "Drag a task onto another to run it first.": "Arraste uma tarefa sobre outra para executá-la primeiro.",
+  "Workflow designer": "Designer de fluxo",
+  "Auto layout": "Layout automático",
   "Workflow lead": "Líder do fluxo",
   "Run limits": "Limites de execução",
   "Cost unknown": "Custo desconhecido",

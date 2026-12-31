@@ -1987,6 +1987,8 @@ export default {
   "Node limit": "Limite de nœuds",
   "Bots & Agents": "Bots & Agents",
   "Drag a task onto another to run it first.": "Glissez une tâche sur une autre pour la lancer en premier.",
+  "Workflow designer": "Concepteur de flux",
+  "Auto layout": "Disposition automatique",
   "Workflow lead": "Pilote du flux",
   "Run limits": "Limites d’exécution",
   "Cost unknown": "Coût inconnu",

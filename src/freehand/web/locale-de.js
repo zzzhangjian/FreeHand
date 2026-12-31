@@ -1967,6 +1967,8 @@ export default {
   "Node limit": "Knotenlimit",
   "Bots & Agents": "Bots & Agents",
   "Drag a task onto another to run it first.": "Ziehe eine Aufgabe auf eine andere, damit sie zuerst läuft.",
+  "Workflow designer": "Workflow-Designer",
+  "Auto layout": "Automatisch anordnen",
   "Workflow lead": "Workflow-Leitung",
   "Run limits": "Laufgrenzen",
   "Cost unknown": "Kosten unbekannt",

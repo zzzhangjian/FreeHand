@@ -1922,6 +1922,8 @@ export default {
   "Node limit": "Düğüm sınırı",
   "Bots & Agents": "Bots & Agents",
   "Drag a task onto another to run it first.": "Önce çalışacak görevi diğerinin üzerine sürükleyin.",
+  "Workflow designer": "İş akışı tasarımcısı",
+  "Auto layout": "Otomatik düzen",
   "Workflow lead": "İş akışı lideri",
   "Run limits": "Çalışma sınırları",
   "Cost unknown": "Maliyet bilinmiyor",

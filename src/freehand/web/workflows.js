@@ -229,6 +229,8 @@
         const start = positions.get(key);
         const x = start.x + (step - gap) / 2, to = end.x - (step - gap) / 2, mid = (x + to) / 2;
         const path = document.createElementNS(svg.namespaceURI, "path");
+        path.dataset.from = key;
+        path.dataset.to = node.id;
         // Route shortcuts above intermediate stages so lines never pass through a task.
         const route = end.x - start.x > step
           ? `H${x + gap / 3} V5 H${to - gap / 3} V${end.y} H${to}`
@@ -239,6 +241,127 @@
     }
     graph.append(stage);
     return graph;
+  }
+
+  function infiniteCanvas(template) {
+    const storage = id => "workfreehand.layout:" + id;
+    const positions = new Map();
+    for (const [key, point] of Object.entries(recall(storage(template.id), {}) || {})) {
+      if (Number.isFinite(point?.x) && Number.isFinite(point?.y)) positions.set(key, point);
+    }
+    const viewport = el("div", "designer-viewport"), tools = el("div", "designer-tools");
+    const scale = el("output");
+    let x = 0, y = 0, zoom = 1, stage, nodes, lines, initial, drag;
+    function paint() {
+      stage.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
+      viewport.style.backgroundPosition = x + "px " + y + "px";
+      viewport.style.backgroundSize = 22 * zoom + "px " + 22 * zoom + "px";
+      scale.textContent = Math.round(zoom * 100) + "%";
+    }
+    function route() {
+      for (const row of nodes) {
+        const point = positions.get(row.dataset.key);
+        row.style.left = point.x + "px";
+        row.style.top = point.y + "px";
+      }
+      for (const path of lines) {
+        const a = positions.get(path.dataset.from), b = positions.get(path.dataset.to);
+        const sign = a.x <= b.x ? 1 : -1;
+        const start = a.x + sign * 58, end = b.x - sign * 58;
+        const bend = sign * Math.max(36, Math.abs(end - start) / 2);
+        path.setAttribute("d", `M${start} ${a.y} C${start + bend} ${a.y} ${end - bend} ${b.y} ${end} ${b.y}`
+          + ` m${-6 * sign} -5 l${6 * sign} 5 ${-6 * sign} 5`);
+      }
+    }
+    function fit() {
+      if (!viewport.clientWidth) return;
+      const points = [...positions.values()];
+      const xs = points.map(p => p.x), ys = points.map(p => p.y);
+      const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
+      zoom = Math.min(1.25, viewport.clientWidth / (right - left + 192), viewport.clientHeight / (bottom - top + 128));
+      x = (viewport.clientWidth - (left + right) * zoom) / 2;
+      y = (viewport.clientHeight - (top + bottom) * zoom) / 2;
+      paint();
+    }
+    function magnify(factor, cx = viewport.clientWidth / 2, cy = viewport.clientHeight / 2) {
+      const next = Math.max(.1, Math.min(3, zoom * factor));
+      x = cx - (cx - x) * next / zoom;
+      y = cy - (cy - y) * next / zoom;
+      zoom = next;
+      paint();
+    }
+    const step = (label, symbol, factor) => {
+      const control = button(symbol, () => magnify(factor));
+      control.title = tr(label);
+      control.setAttribute("aria-label", control.title);
+      return control;
+    };
+    tools.append(step("Zoom out", "−", .8), scale, step("Zoom in", "+", 1.25), button(tr("Fit"), fit),
+      button(tr("Auto layout"), () => {
+        positions.clear();
+        for (const [id, point] of initial) positions.set(id, point);
+        route(); fit();
+      }));
+    viewport.onwheel = event => {
+      event.preventDefault();
+      const rect = viewport.getBoundingClientRect();
+      magnify(Math.exp(-event.deltaY * .002), event.clientX - rect.left, event.clientY - rect.top);
+    };
+    viewport.onpointerdown = event => {
+      if (event.button !== 0 || drag || event.target.closest(".flow-port")) return;
+      const row = event.target.closest(".flow-node");
+      const key = row?.dataset.key;
+      drag = { key, origin: key ? positions.get(key) : { x, y }, id: event.pointerId,
+        left: event.clientX, top: event.clientY };
+    };
+    viewport.onpointermove = event => {
+      if (event.pointerId !== drag?.id || !(event.buttons & 1)) return;
+      const dx = event.clientX - drag.left, dy = event.clientY - drag.top;
+      if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+      viewport.setPointerCapture(event.pointerId);
+      drag.moved = true;
+      if (drag.key) {
+        positions.set(drag.key, { x: drag.origin.x + dx / zoom, y: drag.origin.y + dy / zoom });
+        route();
+      } else {
+        x = drag.origin.x + dx; y = drag.origin.y + dy;
+        paint();
+      }
+    };
+    viewport.onpointerup = viewport.onpointercancel = viewport.onlostpointercapture = event => {
+      if (drag?.id === event.pointerId) drag = null;
+    };
+    function mount(board) {
+      stage = board.querySelector(".flow-stage");
+      nodes = [...stage.querySelectorAll(".flow-node")];
+      lines = stage.querySelectorAll("path");
+      initial = new Map();
+      const w = parseFloat(stage.style.width), h = parseFloat(stage.style.height);
+      for (const row of nodes) {
+        const key = row.dataset.key;
+        // CSS rounds percentages differently when a dependency introduces another column.
+        initial.set(key, { x: Math.round(parseFloat(row.style.left) * w / 100),
+          y: Math.round(parseFloat(row.style.top) * h / 100 * 1.45) });
+        row.draggable = false;
+        const port = el("span", "flow-port");
+        port.draggable = true;
+        port.title = tr("Drag a task onto another to run it first.");
+        row.append(port);
+      }
+      for (const key of positions.keys()) if (!initial.has(key)) positions.delete(key);
+      let added = false;
+      for (const [id, point] of initial) {
+        if (positions.has(id)) continue;
+        let { x, y } = point;
+        while ([...positions.values()].some(p => Math.abs(p.x - x) < 130 && Math.abs(p.y - y) < 52)) y += 76;
+        positions.set(id, { x, y });
+        added = true;
+      }
+      viewport.replaceChildren(board);
+      route(); paint();
+      if (added) fit();
+    }
+    return { viewport, tools, mount, fit, save: id => keep(storage(id), Object.fromEntries(positions)) };
   }
 
   function treeEditor(template, form, controls, disclosure) {
@@ -257,8 +380,9 @@
     function needs(n, id) {
       return n.id === id || deps(n).some(key => needs(find(key), id));
     }
-    let selected = "lead";
+    let selected = "lead", canvas = null;
     function centerNode() {
+      if (canvas) return;
       const board = outline.querySelector(".flow-board");
       const current = board.querySelector('[aria-pressed=true]');
       board.scrollLeft = current.offsetLeft - board.clientWidth / 2;
@@ -283,12 +407,12 @@
           event.dataTransfer.effectAllowed = "link";
           for (const target of nodes) {
             if (needs(n, target.id) || deps(target).includes(n.id)) continue;
-            outline.querySelector('[data-key="' + target.id + '"]').classList.add("flow-target");
+            board.querySelector('[data-key="' + target.id + '"]').classList.add("flow-target");
           }
         };
         row.ondragend = () => {
           source = null;
-          outline.querySelectorAll(".flow-target").forEach(item => item.classList.remove("flow-target"));
+          board.querySelectorAll(".flow-target").forEach(item => item.classList.remove("flow-target"));
         };
         row.ondragover = event => {
           if (!source || !row.classList.contains("flow-target")) return;
@@ -305,7 +429,8 @@
         };
         return row;
       });
-      outline.replaceChildren(board);
+      if (canvas) canvas.mount(board);
+      else outline.replaceChildren(board);
       const current = board.querySelector('[aria-pressed=true]');
       centerNode();
       inspector.replaceChildren();
@@ -385,10 +510,12 @@
     disclosure.ontoggle = () => { if (disclosure.open) centerNode(); };
     if (controls.depth) controls.depth.onchange = controls.nodes.onchange = draw;
     draw();
-    return () => {
+    const read = () => {
       for (const key of Object.keys(edges)) if (!edges[key].length) delete edges[key];
       return tree.added.length || Object.keys(edges).length || template.tree ? { tree } : {};
     };
+    read.show = value => { canvas = value; draw(); };
+    return read;
   }
 
   function presetEditor(template, project, saved, task = null) {
@@ -417,6 +544,7 @@
         form.append(field);
       }
     }
+    let canvas, finish;
     const edits = task ? () => ({}) : treeEditor(template, form, controls, box);
     const save = el("button", "btn ink", tr("Save"));
     save.type = "submit";
@@ -430,12 +558,31 @@
         : task ? { task } : templateRef(template);
       try {
         const result = await api(savedPath, { ...reference, ...edits(), name: name.value, cwd: scope.value });
+        canvas?.save(result.id);
+        finish?.();
         box.open = false;
         saved(result);
       } catch (failure) { error.textContent = failure.message; }
       finally { save.disabled = false; }
     };
     box.append(el("summary", "", editing ? tr("Edit") : tr("Save a copy")), form);
+    if (!task) box.design = async () => {
+      canvas ??= infiniteCanvas(template);
+      await stackedDialog((dialog, done) => {
+        finish = done;
+        dialog.setAttribute("aria-label", tr("Workflow designer"));
+        const header = el("header");
+        header.append(el("strong", "raw", localized(template, "name")), canvas.tools, button(tr("Close"), done));
+        dialog.append(header, canvas.viewport, form);
+        edits.show(canvas);
+        requestAnimationFrame(canvas.fit);
+      }, "workflow-designer");
+      finish = null;
+      if (box.isConnected) {
+        box.append(form);
+        edits.show(null);
+      }
+    };
     return box;
   }
 
@@ -506,12 +653,16 @@
         summary.append(name, preview, el("small", "muted", (position < 0 ? "" : "★ · ") + info));
         item.append(summary, el("p", "muted raw", localized(template, "example")),
           templateNodes(template, bindings), controls);
-        if (supportsM4()) item.append(presetEditor(template, project, result => {
-          templates = [result, ...templates.filter(t => t.id !== result.id)];
-          onlyFavorites = false;
-          search.value = "";
-          render();
-        }));
+        if (supportsM4()) {
+          const editor = presetEditor(template, project, result => {
+            templates = [result, ...templates.filter(t => t.id !== result.id)];
+            onlyFavorites = false;
+            search.value = "";
+            render();
+          });
+          controls.append(button(tr("Workflow designer"), editor.design, "btn open-designer"));
+          item.append(editor);
+        }
         list.append(item);
       }
       if (!list.childElementCount) list.append(el("p", "muted", "No matches"));

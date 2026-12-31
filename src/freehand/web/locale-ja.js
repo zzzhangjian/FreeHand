@@ -1744,6 +1744,8 @@ export default {
   "Node limit": "ノード数上限",
   "Bots & Agents": "Bots & Agents",
   "Drag a task onto another to run it first.": "先に実行するタスクを次のタスクにドラッグします。",
+  "Workflow designer": "ワークフローデザイナー",
+  "Auto layout": "自動配置",
   "Workflow lead": "ワークフローのリーダー",
   "Run limits": "実行制限",
   "Cost unknown": "費用不明",

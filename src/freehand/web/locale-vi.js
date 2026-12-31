@@ -1916,6 +1916,8 @@ export default {
   "Node limit": "Giới hạn nút",
   "Bots & Agents": "Bots & Agents",
   "Drag a task onto another to run it first.": "Kéo tác vụ lên tác vụ khác để chạy trước.",
+  "Workflow designer": "Thiết kế quy trình",
+  "Auto layout": "Bố cục tự động",
   "Workflow lead": "Điều phối luồng",
   "Run limits": "Giới hạn chạy",
   "Cost unknown": "Chưa rõ chi phí",

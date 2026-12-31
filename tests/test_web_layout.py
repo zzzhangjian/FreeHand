@@ -1537,3 +1537,56 @@ def test_desktop_agent_settings_apply_to_bots_and_new_workflows(client, chrome_p
     page.wait_for("document.querySelector('.agent-settings input[name=pi]')?.value === ''")
     assert page.eval("!document.querySelector('[data-bot=freehand]').hidden")
     assert not page.exceptions
+
+
+def test_desktop_workflow_designer_pan_zoom_and_save_layout(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(1440, 860)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('en'); void openSettings('workflows')")
+    page.wait_for("Boolean(document.querySelector('.open-designer'))")
+    page.eval("""const design = card => {
+        card.open = true;
+        card.querySelector('.open-designer').click();
+    }; design(document.querySelector('[data-template=task-division]'))""")
+    page.wait_for("document.querySelector('.workflow-designer[open]')?.getAnimations().length === 0")
+    page.eval("""const canvas = () => document.querySelector('.designer-viewport');
+        const firstNode = () => canvas().querySelector('[data-key=first]');
+        const stage = () => canvas().querySelector('.flow-stage').style.transform""")
+    before = page.eval("stage()")
+    click_control(page, ".designer-tools button")
+    assert page.eval("stage()") != before
+    before = page.eval("stage()")
+
+    def drag(x, y, dx, dy):
+        pointer(page, x, y, "mousePressed")
+        for i in range(1, 5):
+            page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x + dx * i / 4, "y": y + dy * i / 4,
+                                                   "button": "left", "buttons": 1})
+        pointer(page, x + dx, y + dy, "mouseReleased")
+
+    drag(*page.eval("[canvas().getBoundingClientRect().x+20, canvas().getBoundingClientRect().y+20]"), 35, 30)
+    assert page.eval("stage()") != before
+    old = page.eval("firstNode().style.left")
+    drag(*page.eval("(() => {const r = firstNode().getBoundingClientRect(); return [r.x+40, r.y+15]})()"), -60, 20)
+    moved = page.eval("firstNode().style.left")
+    assert moved != old
+    page.eval("""const transfer = new DataTransfer();
+        const port = firstNode().querySelector('.flow-port');
+        const second = canvas().querySelector('[data-key=second]');
+        port.dispatchEvent(new DragEvent('dragstart', {bubbles:true, dataTransfer:transfer}));
+        second.dispatchEvent(new DragEvent('drop', {bubbles:true, dataTransfer:transfer}));""")
+    assert page.eval("canvas().querySelectorAll('path').length") == 3
+    page.eval("""const designerForm = document.querySelector('.workflow-designer form');
+        designerForm.querySelector('input').value = 'Design layout';
+        designerForm.requestSubmit()""")
+    page.wait_for("!document.querySelector('.workflow-designer') && "
+                  "document.querySelectorAll('.flow-card').length === 9")
+    page.eval("design(document.querySelector('.flow-cards > details'))")
+    assert page.eval("firstNode().style.left") == moved
+    assert page.eval("canvas().querySelectorAll('path').length") == 3
+    page.wait_for("document.querySelector('.workflow-designer[open]')?.getAnimations().length === 0")
+    click_control(page, ".designer-tools button:last-child")
+    assert page.eval("firstNode().style.left") == old
+    assert not page.exceptions
