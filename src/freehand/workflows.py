@@ -235,6 +235,9 @@ class Tasks:
                     id TEXT PRIMARY KEY, project TEXT NOT NULL, created REAL NOT NULL,
                     status TEXT NOT NULL, owner TEXT NOT NULL, title TEXT NOT NULL, source TEXT,
                     input TEXT NOT NULL, result TEXT NOT NULL)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS workflow_presets (
+                    id TEXT NOT NULL, revision INTEGER NOT NULL, project TEXT NOT NULL, name TEXT NOT NULL,
+                    config TEXT NOT NULL, PRIMARY KEY(id, revision))""")
                 db.execute("""CREATE TABLE IF NOT EXISTS task_events (
                     seq INTEGER PRIMARY KEY, task TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL)""")
                 db.execute("""CREATE TABLE IF NOT EXISTS task_notifications (
@@ -330,6 +333,69 @@ class Tasks:
                     task["depth"] = max(child["depth"] for child in task["children"])
             return {**task, "events": [
                 {"seq": evt["seq"], "kind": evt["kind"], **json.loads(evt["data"])} for evt in events]}
+
+    @staticmethod
+    def saved_view(row):
+        config = json.loads(row["config"])
+        plan = workflow_templates.bind(config)
+        plan.pop("inputs")
+        return {**plan, "id": row["id"], "revision": row["revision"], "project": row["project"],
+                "name": row["name"], "name_zh": row["name"], "preset": config}
+
+    def saved_templates(self, project):
+        with self.connect() as db:
+            rows = db.execute("""SELECT * FROM workflow_presets p WHERE project IN ('', ?)
+                AND revision = (SELECT MAX(revision) FROM workflow_presets WHERE id=p.id)
+                ORDER BY rowid DESC""", (project,))
+            return [self.saved_view(row) for row in rows]
+
+    def save_template(self, body, project):
+        name = body.get("name")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or not name.strip().isprintable():
+            raise TaskError("Enter a template name of up to 100 characters.")
+        fields = body.keys() - {"name", "cwd", "limits"}
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            key, revision = uuid.uuid4().hex, 1
+            if fields == {"id", "revision"}:
+                if not isinstance(body["id"], str) or type(body["revision"]) is not int:
+                    raise TaskError("Invalid template reference.")
+                row = db.execute("""SELECT * FROM workflow_presets WHERE id=? AND project=?
+                                    ORDER BY revision DESC LIMIT 1""", (body["id"], project)).fetchone()
+                if not row or row["revision"] != body["revision"]:
+                    raise TaskError("Template changed or unavailable. Reopen the library.", 409)
+                key, revision = row["id"], row["revision"] + 1
+                config = json.loads(row["config"])
+            elif fields == {"task"} and isinstance(body["task"], str):
+                row = db.execute("SELECT * FROM tasks WHERE id=? AND status='completed'", (body["task"],)).fetchone()
+                if not row or (project and row["project"] != project):
+                    raise TaskError("Choose a completed workflow in this project.", 409)
+                data = json.loads(row["input"])
+                plan = data.get("workflow")
+                if not plan:
+                    raise TaskError("Choose a completed workflow.", 409)
+                # Copy references explicitly. Runs also contain private inputs and one-time authorizations.
+                config = {"template": plan["id"], "version": plan["version"],
+                          **node_binding({k: data.get(k) for k in ("executor", "model", "connection")})}
+                config["bindings"] = {k: node_binding(v) for k, v in data.get("bindings", {}).items()
+                                      if k != "lead" and k not in data.get("inherited", [])}
+                policy = data.get("routing", {})
+                if policy:
+                    config["routing"] = {k: policy[k] for k in ("review", "locks") if k in policy}
+                if plan["id"] == "code-review" and "bindings" in data:
+                    config["coordinate"] = True
+                if "limits" in data:
+                    config["limits"] = data["limits"]
+            elif fields == {"template", "version"}:
+                config = {k: body[k] for k in fields}
+            else:
+                raise TaskError("Choose a template or completed workflow.")
+            plan = workflow_templates.bind(config)
+            config["limits"] = limits_for(plan, body.get("limits", config.get("limits", {})))
+            db.execute("INSERT INTO workflow_presets(id, revision, project, name, config) VALUES (?, ?, ?, ?, ?)",
+                       (key, revision, project, name.strip(), json.dumps(config)))
+            return self.saved_view(db.execute("SELECT * FROM workflow_presets WHERE id=? AND revision=?",
+                                              (key, revision)).fetchone())
 
     def review(self, tid: str) -> None:
         with self.connect() as db:

@@ -183,6 +183,55 @@
     return list;
   }
 
+  const savedPath = "/api/workflow-templates/saved";
+
+  function presetEditor(template, project, saved, task = null) {
+    const editing = Boolean(template.preset);
+    const box = el("details", "workflow-preset"), form = el("form", "workflow-form");
+    const name = el("input"), scope = el("select"), error = el("p", "workflow-error");
+    name.value = editing ? template.name : "";
+    name.placeholder = localized(template, "name");
+    name.required = true;
+    name.maxLength = 100;
+    name.setAttribute("aria-label", tr("Name"));
+    scope.setAttribute("aria-label", tr("Project"));
+    scope.append(new Option(tr("All projects"), ""));
+    if (project) scope.append(new Option(tr("Project") + " · " + project, project));
+    scope.value = template.project || "";
+    scope.disabled = editing;
+    form.append(name, scope);
+    const controls = {};
+    if (editing) {
+      for (const [key, [label, max]] of Object.entries(limits)) {
+        const field = el("label", "", tr(label)), input = el("input");
+        Object.assign(input, { type: "number", name: key, value: template.preset.limits[key],
+          min: key === "revisions" ? 0 : 1, max, required: true });
+        controls[key] = input;
+        field.append(input);
+        form.append(field);
+      }
+    }
+    const save = el("button", "btn ink", tr("Save"));
+    save.type = "submit";
+    form.append(error, save);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      save.disabled = true;
+      const reference = editing ? { id: template.id, revision: template.revision,
+        limits: Object.fromEntries(Object.entries(controls).map(([k, c]) => [k, c.valueAsNumber])) }
+        : task ? { task } : templateRef(template);
+      try {
+        const result = await api(savedPath, { ...reference, name: name.value, cwd: scope.value });
+        box.open = false;
+        saved(result);
+      } catch (failure) { error.textContent = failure.message; }
+      finally { save.disabled = false; }
+    };
+    box.append(el("summary", "", editing ? tr("Edit") : tr("Save a copy")), form);
+    return box;
+  }
+
   async function templateLibrary(host, select) {
     const root = el("div", "workflow-panel workflow-template-library");
     host.append(root);
@@ -190,6 +239,10 @@
     try { ({ templates } = await api("/api/workflow-templates")); }
     catch (error) { root.append(el("p", "workflow-error", error.message)); return; }
     if (!root.isConnected) return;
+    const project = view.session ? view.state?.project : place();
+    const query = project ? "?" + new URLSearchParams({ cwd: project }) : "";
+    try { templates.push(...(await api(savedPath + query)).templates); }
+    catch (failure) { root.append(el("p", "workflow-error", failure.message)); }
     const tabs = el("div", "wb-tabs"), list = el("div", "workflow-panel");
     const search = el("input");
     search.type = "search";
@@ -232,8 +285,19 @@
             controls.append(move);
           }
         }
-        item.append(el("summary", "raw", localized(template, "name")), el("p", "muted raw",
-          localized(template, "example")), templateNodes(template), controls);
+        const scope = template.project ? tr("Project") : tr("All projects");
+        const preset = template.preset;
+        const bindings = preset?.executor ? Object.fromEntries(template.nodes.map(node =>
+          [node.id, preset.bindings?.[node.id] || preset])) : null;
+        const suffix = template.preset ? " · " + scope + " · v" + template.revision : "";
+        item.append(el("summary", "raw", localized(template, "name") + suffix), el("p", "muted raw",
+          localized(template, "example")), templateNodes(template, bindings), controls,
+          presetEditor(template, project, result => {
+            templates = [result, ...templates.filter(t => t.id !== result.id)];
+            onlyFavorites = false;
+            search.value = "";
+            render();
+          }));
         list.append(item);
       }
       if (!list.childElementCount) list.append(el("p", "muted", "No matches"));
@@ -251,7 +315,14 @@
   async function applyTemplate(template) {
     const currentProject = view.session ? view.state?.project : place();
     const project = currentProject || await chooseTemplateProject();
-    if (project) await templateDraft(project, currentProject ? view.session : null, templateRef(template));
+    if (!project) return;
+    const source = currentProject ? view.session : null;
+    if (template.preset) {
+      const { template: base, version } = template.preset;
+      const draft = recall(draftKey(project, source), {}) || {};
+      const initial = { ...template.preset, goal: draft.goal || "", materials: draft.materials || "" };
+      await templateDraft(project, source, { template: base, version }, "", initial);
+    } else await templateDraft(project, source, templateRef(template));
   }
 
   const workflowScope = (plan, bindings) => {
@@ -370,6 +441,7 @@
       const update = () => {
         const cli = external.includes(mode.value);
         connectionField.hidden = cli || mode.value === "inherit";
+        profile.required = !connectionField.hidden;
         modelField.hidden = mode.value === "inherit";
         model.placeholder = cli ? tr("Use the CLI default") : "";
         model.value = cli ? "" : defaultModel();
@@ -401,13 +473,15 @@
         if (key !== "lead" && control.mode.value !== "inherit") bindings[key] = control.read();
       }
       const delegates = [...container.querySelectorAll("[name=delegate]:checked")].map(input => input.value);
-      return { ...lead, bindings, delegates, ...(policy ? { routing: policy() } : {}) };
+      const coordinated = plan.id === "code-review" && initial.template === plan.id && initial.coordinate;
+      return { ...lead, bindings, delegates, ...(coordinated ? { coordinate: true } : {}),
+        ...(policy ? { routing: policy() } : {}) };
     };
     const scope = el("p", "muted");
     function refresh() {
-      const { bindings, executor } = read();
+      const { bindings, executor, coordinate } = read();
       const lead = { executor };
-      const fixed = plan.id === "code-review" && lead.executor === "model" && !Object.keys(bindings).length;
+      const fixed = !coordinate && plan.id === "code-review" && executor === "model" && !Object.keys(bindings).length;
       scope.textContent = workflowScope(plan, fixed ? null : { lead, ...bindings });
       return [...controls.values()].some(({ mode }) => !mode.value || mode.selectedOptions[0]?.disabled);
     }
@@ -1127,6 +1201,11 @@
         approval.querySelector(".workflow-revision")?.remove();
         permissions.remove();
         requests.remove();
+      }
+      if (task.workflow && task.status === "completed" && !actions.querySelector(".workflow-preset")) {
+        actions.append(presetEditor(task.workflow, task.project, result => {
+          toast(tr("Template library") + " · " + result.name);
+        }, id));
       }
       stop.hidden = !active(task.status);
       stop.disabled = task.status === "stopping";

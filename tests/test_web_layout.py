@@ -1234,6 +1234,15 @@ def test_desktop_task_runs_other_templates(client, chrome_page, template, depth,
             assert "child output" in page.eval(child + ".textContent")
             counter = "document.querySelector('.workflow-delegation-count').textContent"
             assert page.eval(counter) == "Delegated subtasks · 1"
+            page.eval("""(() => {
+                const box = document.querySelector('.workflow-view .workflow-preset');
+                box.open = true;
+                box.querySelector('input').value = 'Saved roles';
+                box.querySelector('form').requestSubmit();
+            })()""")
+            page.wait_for("!document.querySelector('.workflow-view .workflow-preset').open")
+            saved = client.request("/api/workflow-templates/saved")[1]["templates"][0]
+            assert saved["name"] == "Saved roles" and "delegates" not in saved["preset"]
         assert page.eval("document.querySelector('.workflow-progress').value") == count
         assert f"{len(steps)} / 16" in page.eval("document.querySelector('.workflow-approval').textContent")
         page.eval("document.querySelector('.workflow-navigation button').click()")
@@ -1279,3 +1288,31 @@ def test_desktop_task_suggests_templates_from_goal_only(client, chrome_page):
     page.wait_for("Boolean(document.querySelector('.workflow-plan-draft textarea'))")
     assert page.eval("[...document.querySelectorAll('.workflow-plan-draft textarea')].slice(0,2).map(t=>t.value)") == [
         "给订单页加 CSV 导出，补测试并做独立审查", "batch debug"]
+
+
+def test_desktop_task_copy_edit_reuse_template(client, chrome_page):
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('en'); void openSettings('workflows')")
+    page.wait_for("Boolean(document.querySelector('[data-template=feature-delivery] .workflow-preset'))")
+    page.eval("""(() => {
+        const editor = document.querySelector('[data-template=feature-delivery] .workflow-preset');
+        editor.open = true;
+        editor.querySelector('input').value = 'Reusable delivery';
+        editor.querySelector('form').requestSubmit();
+    })()""")
+    page.wait_for("document.querySelector('[data-template] summary').textContent.includes('Reusable delivery')")
+    page.eval("""(() => {
+        const editor = document.querySelector('[data-template] .workflow-preset');
+        editor.open = true;
+        editor.querySelector('[name=calls]').value = 12;
+        editor.querySelector('form').requestSubmit();
+    })()""")
+    page.wait_for("document.querySelector('[data-template] summary').textContent.includes('v2')")
+    page.eval("document.querySelector('[data-template] button').click()")
+    page.wait_for("Boolean(dialog.querySelector('.workflow-plan-draft'))")
+    assert page.eval("dialog.querySelector('[name=calls]').value") == "12"
+    assert page.eval("dialog.querySelector('[name=approval]').value") == "ask"
+    assert page.eval("dialog.querySelectorAll('.workflow-route[data-depth=\"3\"]').length") > 0
+    assert not page.exceptions

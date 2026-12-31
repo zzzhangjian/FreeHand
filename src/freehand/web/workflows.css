@@ -64,3 +64,8 @@
 .workflow-form .workflow-delegate { display: flex; grid-column: 1 / -1; align-items: center; gap: 8px; }
 .workflow-delegate input { order: -1; width: auto; }
 .workflow-review-nodes summary { overflow-wrap: anywhere; }
+.workflow-preset { min-width: 0; max-width: 100%; margin-block-start: 8px; }
+.workflow-preset > summary { cursor: pointer; color: var(--muted); }
+.workflow-preset[open] { flex-basis: 100%; }
+.workflow-preset[open] > summary { margin-block-end: 8px; }
+.workflow-preset select { max-width: 100%; }

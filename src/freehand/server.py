@@ -1311,6 +1311,9 @@ class Handler(BaseHTTPRequestHandler):
             self.json(workflows.capabilities())
         elif parts == ["api", "workflow-templates"]:
             self.json({"templates": workflow_templates.catalog()})
+        elif parts == ["api", "workflow-templates", "saved"]:
+            project = str(hub.folder(query["cwd"])) if query.get("cwd") else ""
+            self.json({"templates": hub.tasks.saved_templates(project)})
         elif parts == ["api", "workflow-templates", "review-diff"]:
             cwd = hub.location(query)
             if cwd is None:
@@ -1626,6 +1629,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(model, str) or len(model) > 1000 or model.lstrip().startswith("-") or "\0" in model:
                 raise ApiError(400, "Invalid Pi model.")
             return workflows.capabilities(probe=True, pi_model=model.strip())
+        if parts == ["api", "workflow-templates", "saved"]:
+            project = str(hub.folder(data["cwd"])) if data.get("cwd") else ""
+            return hub.tasks.save_template(data, project)
         if parts == ["api", "workflow-templates", "plan"]:
             return workflow_templates.bind(data)
         if parts == ["api", "projects", "rename"]:
