@@ -243,6 +243,8 @@ class PlanRun:
                     evidence[dep] = {"assignment": nodes[dep]["role"], "output": evidence[dep]}
                 if "passed" in results[dep]:
                     evidence[dep] = {"passed": results[dep]["passed"], "report": evidence[dep]}
+            if resume and resume["feedback"] and key in self.targets:
+                evidence["feedback"] = resume["feedback"]
             if nodes[key].get("custom"):
                 instruction = ("Complete the following user-defined assignment in the context of the goal. "
                                "Use the supplied dependency results. Report your findings and limitations. "
@@ -300,7 +302,42 @@ class PlanRun:
 
         pending = dict(nodes)
         running = {}
-        if self.coordinated and not assign("lead", {}):
+        resume = self.routing.data.get("resume")
+        if resume:
+            if resume["policy"]:
+                self.routing.permissions.change({"version": 0, **resume["policy"]})
+            focus.update(resume["focus"])
+            self.routing.routes.update(resume["routes"])
+            if self.kind == "batch":
+                self.processed.update(resume["partial"])
+            cached = resume["done"]
+            if self.delivery:
+                self.delivery.workspace("lead")
+                if "implement" in cached:
+                    # Recreate the candidate from the committed patch, never reuse a mutable checkout.
+                    self.delivery.apply(cached["implement"]["output"])
+                    for item in cached.values():
+                        if "artifact" in item:
+                            item["artifact"] = self.delivery.artifact
+            for child, entry in resume["children"].items():
+                parent = entry["parent"]
+                if child not in cached and parent not in self.delegates:
+                    continue
+                self.children[child] = self.parents[child] = parent
+                focus[child] = entry["delegate"]
+                self.routing.routes[child] = entry["route"]
+                progress(child, "pending", {k: entry[k] for k in ("parent", "depth", "route", "delegate", "reason")})
+                if child not in cached:
+                    pending[child] = {"dependencies": []}
+                if parent not in cached:
+                    resumes[parent] = child
+                    pending[parent] = {"dependencies": [*nodes[parent]["dependencies"], child]}
+            for key, result in cached.items():
+                record(key, "completed", **{**result, "reused": True})
+                pending.pop(key, None)
+            if focus and self.routing.policy.get("review") and not resume["routes"]:
+                self.routing.checkpoint(focus)
+        if self.coordinated and not focus and not assign("lead", {}):
             pending.pop("lead")
             for key in pending:
                 record(key, "blocked")
@@ -319,7 +356,8 @@ class PlanRun:
                     elif any(results[dep]["status"] != "completed" for dep in deps):
                         record(key, "blocked")
                     elif len(running) < self.limits["parallel"]:
-                        if key == "implement" and self.kind == "feature-delivery":
+                        if (key == "implement" and self.kind == "feature-delivery"
+                                and (revision or "implement" not in focus)):
                             inputs = {"requirements": results["requirements"]["output"], "focus": focus["build"]}
                             if revision:
                                 inputs["feedback"] = revision["feedback"]

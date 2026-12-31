@@ -1613,6 +1613,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not _interactive(info) or session.project_path(info) != (str(cwd) if cwd else None):
                     raise ApiError(409, "The source conversation belongs to another project.")
             return hub.tasks.start(cwd, data, source=source)
+        if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "retry":
+            return hub.tasks.retry(parts[2], data)
+        if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "reconcile":
+            return hub.tasks.reconcile(parts[2], data)
         if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "permissions":
             return hub.tasks.permissions(parts[2], data)
         if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "revision":

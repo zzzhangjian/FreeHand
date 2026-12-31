@@ -13,7 +13,7 @@ import time
 from typing import Any
 import uuid
 
-from freehand import connections, session, workflow_templates
+from freehand import connections, session, workflow_recovery, workflow_templates
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled
 from freehand.workflow_executors import (CLI_VERSION, CommandTask, EXTERNAL, FreehandTask, LABELS, OUTPUT_LIMIT,
@@ -235,6 +235,10 @@ class Tasks:
                     id TEXT PRIMARY KEY, project TEXT NOT NULL, created REAL NOT NULL,
                     status TEXT NOT NULL, owner TEXT NOT NULL, title TEXT NOT NULL, source TEXT,
                     input TEXT NOT NULL, result TEXT NOT NULL)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS workflow_runs (
+                    task TEXT PRIMARY KEY, root TEXT NOT NULL, previous TEXT, pid INTEGER)""")
+                db.execute("CREATE INDEX IF NOT EXISTS workflow_root ON workflow_runs(root)")
+                db.execute("CREATE INDEX IF NOT EXISTS workflow_previous ON workflow_runs(previous)")
                 db.execute("""CREATE TABLE IF NOT EXISTS workflow_presets (
                     id TEXT NOT NULL, revision INTEGER NOT NULL, project TEXT NOT NULL, name TEXT NOT NULL,
                     config TEXT NOT NULL, PRIMARY KEY(id, revision))""")
@@ -266,6 +270,11 @@ class Tasks:
     @staticmethod
     def details(row) -> dict:
         data = json.loads(row["input"])
+        if "resume" in data:
+            resume = data.pop("resume")
+            data["reused"] = list(resume["done"])
+            data["restored_routes"] = resume["routes"]
+            data["restored_focus"] = resume["focus"]
         return {**data, "depth": data.get("workflow", {}).get("max_depth", 1), "result": json.loads(row["result"])}
 
     def page(self, project: str | None = None, *, all_projects: bool = False, query: str = "",
@@ -325,7 +334,17 @@ class Tasks:
             events = db.execute("SELECT seq, kind, data FROM task_events WHERE task = ? AND seq > ? ORDER BY seq",
                                 (tid, after))
             task = self.public(row, True)
-            if task.get("delegates"):
+            run = db.execute("SELECT * FROM workflow_runs WHERE task=?", (tid,)).fetchone()
+            if run:
+                history = db.execute("""SELECT t.id,t.created,t.status,t.owner FROM workflow_runs r
+                                        JOIN tasks t ON r.task=t.id WHERE r.root=? ORDER BY t.created,t.rowid""",
+                                     (run["root"],))
+                task["history"] = [{"id": item["id"], "created": item["created"],
+                                    "status": "unconfirmed" if item["status"] in ACTIVE and item["owner"] != self.owner
+                                    else item["status"]} for item in history]
+            if task["status"] == "unconfirmed":
+                task["recovery"] = workflow_recovery.inspect_run(db, tid, run)
+            if task.get("delegates") or "reused" in task:
                 entries = db.execute("SELECT data FROM task_events WHERE task = ? AND kind = 'delegation' ORDER BY seq",
                                      (tid,))
                 task["children"] = [json.loads(entry["data"]) for entry in entries]
@@ -506,6 +525,7 @@ class Tasks:
                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}')""",
                            (tid, project, time.time(), state, self.owner, data["goal"].splitlines()[0][:80],
                             source, saved))
+                db.execute("INSERT INTO workflow_runs VALUES (?, ?, NULL, ?)", (tid, tid, os.getpid()))
                 if plan:
                     self.event(db, tid, "approval", audit(scope, *decision, data, cfg.get("base")))
                 self.event(db, tid, "status", {"status": state})
@@ -514,6 +534,75 @@ class Tasks:
             if state == "running":
                 self.launch(tid, data, runner)
             return self.detail(tid)
+
+    def reconcile(self, tid, body):
+        if body != {"checked": True} or body["checked"] is not True:
+            raise TaskError("Verify outstanding work before reconciling.", 409)
+        with self.lock, self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
+            run = db.execute("SELECT * FROM workflow_runs WHERE task=?", (tid,)).fetchone()
+            if (not row or row["status"] not in ACTIVE or row["owner"] == self.owner
+                    or not workflow_recovery.inspect_run(db, tid, run)["can_reconcile"]):
+                raise TaskError("Cannot confirm that the previous owner exited.", 409)
+            data = json.loads(row["input"])
+            latest = db.execute("""SELECT data FROM task_events WHERE task=? AND kind='node'
+                                   ORDER BY seq DESC LIMIT 1""", (tid,)).fetchone()
+            last = json.loads(latest["data"]) if latest else {}
+            state, result = "failed", {"error": "Previous service exited before recording the final result."}
+            if row["status"] == "stopping":
+                state, result = "stopped", {}
+            elif last.get("node") == "lead" and last["status"] == "completed":
+                state, result = "completed", last["result"]
+                if data.get("workflow", {}).get("id") == "batch":
+                    items = workflow_recovery.checkpoint(db, tid, data)["partial"]
+                    result["output"] += "\n\n" + "\n".join(f"{k}. {items[k]}" for k in sorted(items, key=int))
+                result["cost_usd"] = result["usage"] = None
+            db.execute("UPDATE tasks SET status=?,result=? WHERE id=?", (state, json.dumps(result), tid))
+            self.event(db, tid, "status", {"status": state, "reconciled": True})
+            db.execute("INSERT OR REPLACE INTO task_notifications VALUES (?, ?)", (tid, time.time()))
+        return self.detail(tid)
+
+    def retry(self, tid, body):
+        if body:
+            raise TaskError("Retry uses the saved workflow.")
+        with self.lock, self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
+            if not row or row["status"] != "failed":
+                raise TaskError("Choose a failed workflow.", 409)
+            data = json.loads(row["input"])
+            if "workflow" not in data:
+                raise TaskError("Choose a failed workflow.", 409)
+            run = db.execute("SELECT root FROM workflow_runs WHERE task=?", (tid,)).fetchone()
+            root = run["root"] if run else tid
+            existing = db.execute("""SELECT t.id FROM workflow_runs r JOIN tasks t ON r.task=t.id
+                                     WHERE r.previous=? AND t.status NOT IN ('rejected','stopped')
+                                     ORDER BY t.created DESC LIMIT 1""", (tid,)).fetchone()
+            if existing:
+                return self.detail(existing["id"])
+            project = Path(row["project"])
+            if not project.is_dir() or str(project.resolve()) != row["project"]:
+                raise TaskError("The workflow project has changed.", 409)
+            cfg = self.workflow_config(data, project)
+            approval = db.execute("""SELECT data FROM task_events WHERE task=? AND kind='approval'
+                                     ORDER BY seq DESC LIMIT 1""", (tid,)).fetchone()
+            if not approval or workflow_scope(tid, row["project"], data, cfg) != json.loads(approval["data"])["scope"]:
+                raise TaskError("Workflow scope changed. Edit and resubmit the plan.", 409)
+            data["resume"] = workflow_recovery.checkpoint(db, tid, data)
+            data["approval"] = "ask"
+            new = str(uuid.uuid4())
+            scope = workflow_scope(new, row["project"], data, cfg)
+            if not run:
+                db.execute("INSERT INTO workflow_runs VALUES (?, ?, NULL, NULL)", (tid, tid))
+            db.execute("INSERT INTO workflow_runs VALUES (?, ?, ?, ?)", (new, root, tid, os.getpid()))
+            db.execute("""INSERT INTO tasks (id,project,created,status,owner,title,source,input,result)
+                          VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, '{}')""",
+                       (new, row["project"], time.time(), self.owner, row["title"], row["source"], json.dumps(data)))
+            self.event(db, new, "approval", audit(scope, "pending", "user", "ask", data, cfg.get("base")))
+            self.event(db, new, "status", {"status": "pending"})
+            db.execute("INSERT INTO task_notifications VALUES (?, ?)", (new, time.time()))
+        return self.detail(new)
 
     def revise(self, tid, body):
         with self.lock:
@@ -577,6 +666,9 @@ class Tasks:
                                         (tid,)).fetchone()["data"])
         db.execute("UPDATE tasks SET status = ?, owner = ? WHERE id = ?", (state, self.owner, tid))
         db.execute("DELETE FROM task_notifications WHERE task = ?", (tid,))
+        if state == "running":
+            db.execute("INSERT OR IGNORE INTO workflow_runs VALUES (?, ?, NULL, ?)", (tid, tid, os.getpid()))
+            db.execute("UPDATE workflow_runs SET pid=? WHERE task=?", (os.getpid(), tid))
         outcome = "approved" if state == "running" else state
         result = audit(scope, outcome, "user", choice, json.loads(saved["input"]), request.get("base"))
         self.event(db, tid, "approval", result)
@@ -617,6 +709,10 @@ class Tasks:
 
         routing = Routing(data, log)
 
+        def track(pid, route):
+            with self.connect() as db:
+                self.event(db, tid, "process", {"pid": pid, "route": route})
+
         def create(key, attempt):
             route = data.get("bindings", {}).get(key, data)
             name = route["executor"]
@@ -626,11 +722,14 @@ class Tasks:
             workdir = delivery.workspace(key) if delivery else cwd
             if name in EXTERNAL:
                 runner = CommandTask(name, workdir, route["model"])
+                runner.on_process = lambda pid: track(pid, key)
                 if command_identity(runner, delivery is not None) != config:
                     raise TaskError("Workflow agent changed after approval.", 409)
                 return runner
             if name == "freehand":
-                return FreehandTask(workdir, config)
+                runner = FreehandTask(workdir, config)
+                runner.on_process = lambda pid: track(pid, key)
+                return runner
             return self.direct_model(f"{tid}-{key}-{attempt}", config)
 
         return PlanRun(data["workflow"], create, routing, coordinated="bindings" in data, delivery=delivery,
@@ -717,6 +816,11 @@ class Tasks:
             if stopped.is_set():
                 raise Cancelled()
             if runner:
+                if isinstance(runner, (CommandTask, FreehandTask)):
+                    def track(pid):
+                        with self.connect() as db:
+                            self.event(db, tid, "process", {"pid": pid, "route": "lead"})
+                    runner.on_process = track
                 timer.start()
                 prompt = data["goal"]
                 if data.get("materials"):

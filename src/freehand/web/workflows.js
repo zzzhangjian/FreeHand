@@ -988,6 +988,13 @@
           el("p", "raw", task.bindings ? tr(levels[task.approval])
             : [tr(levels[task.approval]), task.connection, task.model].join(" · ")),
           el("p", "muted", workflowScope(plan, task.bindings)), templateNodes(plan, task.bindings));
+        for (const [key, focus] of Object.entries(task.restored_focus || {})) {
+          const node = plan.nodes.find(n => n.id === key);
+          if (!node) continue;
+          const route = task.restored_routes[key] || key;
+          approval.append(el("p", "raw", [localized(node, "role"), routeLabel(task.bindings[route]), focus]
+            .join(" · ")));
+        }
         if (task.routing) {
           const policy = task.routing;
           if (policy.review) approval.append(el("p", "", tr(routingLabels.review)));
@@ -1164,6 +1171,58 @@
       approval.append(form);
     }
 
+    const history = el("select", "workflow-run-history");
+    history.setAttribute("aria-label", tr("History"));
+    history.onchange = () => void show(history.value);
+    const recovery = el("div", "workflow-actions workflow-recovery");
+    status.after(history, recovery);
+    let previousRuns = "";
+    function runControls(task) {
+      const runs = task.history || [];
+      history.hidden = runs.length < 2;
+      const signature = JSON.stringify(runs);
+      if (previousRuns !== signature) {
+        previousRuns = signature;
+        history.replaceChildren(...runs.map((run, index) => new Option(
+          [tr("History") + " " + (index + 1), new Date(run.created * 1000).toLocaleString(),
+            tr(labels[run.status])].join(" · "), run.id)));
+        history.value = id;
+      }
+      const name = key => nodeRows.get(key)?.role || key;
+      recovery.replaceChildren();
+      const submit = (action, title) => {
+        const control = button(title, async () => {
+          const check = action === "reconcile";
+          if (check && !await confirmDialog(title, tr("Verify previous actions before continuing."), tr("Confirm"))) {
+            return;
+          }
+          control.disabled = true;
+          try {
+            const next = await api('/api/tasks/' + id + '/' + action, check ? { checked: true } : {});
+            pollOverview(true);
+            if (selected === showSequence) void show(next.id);
+          } catch (error) { toast(error.message); control.disabled = false; }
+        });
+        control.dataset.action = action;
+        recovery.append(control);
+      };
+      if (task.status === "unconfirmed") {
+        const info = task.recovery;
+        const waiting = [...new Set([...Object.keys(info?.outstanding || {}), ...(info?.active || [])])];
+        recovery.append(el("p", "raw", [tr("Verify previous actions before continuing."),
+          ...waiting.map(name)].join(" · ")), button(tr("Refresh"), () => void show(id)));
+        if (info?.can_reconcile) submit("reconcile", tr("Finish reconciliation"));
+      }
+      const latest = runs.filter(r => !["stopped", "rejected"].includes(r.status)).at(-1);
+      if (task.status === "failed" && task.workflow && (!latest || latest.id === id)) {
+        submit("retry", tr("Retry failed branches"));
+      }
+      if (task.reused?.length) {
+        recovery.append(el("p", "raw", [tr("Reused results"), ...task.reused.map(name)].join(" · ")));
+      }
+      recovery.hidden = !recovery.childElementCount;
+    }
+
     function render(task) {
       const model = task.result.actual_model || task.model;
       const executor = tr(executors[task.executor] || task.executor);
@@ -1268,7 +1327,8 @@
           const artifact = result.artifact;
           const version = artifact && "v" + artifact.version + " · " + artifact.sha256.slice(0, 12);
           const outcome = typeof result.passed === "boolean" && tr(result.passed ? "Passed" : "Failed");
-          const entry = [version, outcome, result.error, result.actual_model, report,
+          const entry = [result.reused && tr("Reused results"), version, outcome, result.error,
+            result.actual_model, report,
             usage && tr("$1 input tokens · $2 output tokens", usage.input_tokens, usage.output_tokens),
           ].filter(Boolean).join("\n\n");
           if (result.phase === "invalidated") {
@@ -1325,6 +1385,7 @@
           toast(tr("Template library") + " · " + result.name);
         }, id));
       }
+      runControls(task);
       stop.hidden = !active(task.status);
       stop.disabled = task.status === "stopping";
       if (task.source && !panel.querySelector(".workflow-source")) panel.append(button("Open source conversation",
@@ -1342,6 +1403,10 @@
       if (task) {
         failed = false;
         render(task);
+        if (task.status === "unconfirmed" && !task.recovery?.can_reconcile) {
+          await new Promise(resolve => setTimeout(resolve, 3000));
+          continue;
+        }
         if (!active(task.status)) {
           if (task.status !== "pending" && task.review_since && !document.hidden) {
             await api(`/api/tasks/${id}/review`, {}).catch((error) => toast(error.message));

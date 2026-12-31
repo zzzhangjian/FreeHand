@@ -1379,3 +1379,36 @@ def test_desktop_task_tree_edit_copy_move_and_reopen(client, chrome_page, reques
     assert "Audit amounts" in str(fake.requests[2]["input"]) and "subtotal" in str(fake.requests[2]["input"])
     assert len(fake.requests) == 6
     assert not page.exceptions
+
+
+def test_desktop_task_retry_and_history_switch(client, chrome_page, request):
+    from test_workflow_m3 import PLAN, ACCEPT, responses
+    from test_workflow_delivery import start as launch, finish
+
+    fake = responses(PLAN, "retained evidence", " ", "replacement", ACCEPT)
+    request.addfinalizer(fake.close)
+    task = finish(client, launch(client, fake, "task-division", approval="full", limits={"parallel": 1}))
+    session.set_trust(client.hub.cwd, False)
+    assert task["status"] == "failed"
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('en')")
+    page.wait_for("Boolean(document.querySelector('#project-list .workflow-row'))")
+    page.eval("document.querySelector('#project-list .workflow-row').click()")
+    page.wait_for("Boolean(document.querySelector('[data-action=retry]'))")
+    page.eval("document.querySelector('[data-action=retry]').click()")
+    page.wait_for("Boolean(document.querySelector('.workflow-approval button'))")
+    assert len(fake.requests) == 3
+    assert page.eval("document.querySelector('.workflow-run-history').options.length") == 2
+    page.eval("document.querySelector('.workflow-approval button').click()")
+    page.wait_for("document.querySelector('.workflow-output')?.textContent === 'final result'")
+    assert "Reused results" in page.eval("document.querySelector('[data-node=first]').textContent")
+    page.eval("""const runs = document.querySelector('.workflow-run-history');
+        runs.selectedIndex = 0; runs.dispatchEvent(new Event('change'));""")
+    page.wait_for("document.querySelector('.workflow-view [role=status]')?.textContent.includes('Failed')")
+    page.eval("""const again = document.querySelector('.workflow-run-history');
+        again.selectedIndex = 1; again.dispatchEvent(new Event('change'));""")
+    page.wait_for("document.querySelector('.workflow-output')?.textContent === 'final result'")
+    assert len(fake.requests) == 5
+    assert not page.exceptions

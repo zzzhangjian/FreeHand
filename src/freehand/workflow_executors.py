@@ -107,6 +107,7 @@ class FreehandTask(Agent):
         root = session.create(cwd, interactive=False, config=config)
         super().__init__(root)
         self.log_to_stderr = False
+        self.on_process = None
         self.workdir = cwd or Path(session.info(root)["cwd"])
         self.trusted = cwd is not None and session.trust(cwd) is True
         self.bash_prefix = (str(SEATBELT), "-p", BASH_PROFILE, "-D", f"USER_DIR={Path.home().resolve()}",
@@ -123,6 +124,8 @@ class FreehandTask(Agent):
 
     def _wait_command(self, proc, timeout: int) -> int:
         try:
+            if self.on_process:
+                self.on_process(proc.pid)
             return super()._wait_command(proc, timeout)
         finally:
             osutil.kill_tree(proc)
@@ -299,6 +302,7 @@ class CommandTask:
         self.lock = threading.Lock()
         self.cancelled = threading.Event()
         self.process = None
+        self.on_process = None
 
     def cancel(self) -> None:
         with self.lock:
@@ -338,6 +342,8 @@ class CommandTask:
                 self.process = proc
             try:
                 with proc.stdout as stdout:
+                    if self.on_process:
+                        self.on_process(proc.pid)
                     while not self.cancelled.is_set():
                         line = stdout.readline(LINE_LIMIT + 1)
                         if not line:

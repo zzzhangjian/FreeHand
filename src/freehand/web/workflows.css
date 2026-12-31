@@ -87,3 +87,6 @@
   .workflow-dependencies { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workflow-dependencies .workflow-delegate { grid-column: auto; }
 }
+.workflow-run-history { max-width: 100%; justify-self: start; font: inherit; padding: 6px; }
+.workflow-recovery[hidden] { display: none; }
+.workflow-recovery { align-items: center; overflow-wrap: anywhere; }
