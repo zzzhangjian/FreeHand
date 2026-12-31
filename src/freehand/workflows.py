@@ -242,6 +242,10 @@ class Tasks:
                     task TEXT PRIMARY KEY, root TEXT NOT NULL, previous TEXT, pid INTEGER)""")
                 db.execute("CREATE INDEX IF NOT EXISTS workflow_root ON workflow_runs(root)")
                 db.execute("CREATE INDEX IF NOT EXISTS workflow_previous ON workflow_runs(previous)")
+                db.execute("""CREATE TABLE IF NOT EXISTS task_cards (
+                    task TEXT PRIMARY KEY, expanded INTEGER NOT NULL)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS native_turns (
+                    task TEXT PRIMARY KEY, root TEXT NOT NULL, parent TEXT UNIQUE)""")
                 db.execute("""CREATE TABLE IF NOT EXISTS workflow_presets (
                     id TEXT NOT NULL, revision INTEGER NOT NULL, project TEXT NOT NULL, name TEXT NOT NULL,
                     config TEXT NOT NULL, PRIMARY KEY(id, revision))""")
@@ -430,6 +434,39 @@ class Tasks:
             return self.saved_view(db.execute("SELECT * FROM workflow_presets WHERE id=? AND revision=?",
                                               (key, revision)).fetchone())
 
+    def cards(self, cwd, source):
+        with self.connect() as db:
+            rows = db.execute("""SELECT id, expanded FROM tasks JOIN task_cards ON task = id
+                                 WHERE project = ? AND source IS ? ORDER BY created DESC LIMIT 20""",
+                              (str(cwd) if cwd else "", source)).fetchall()
+            return [{"id": row["id"], "expanded": bool(row["expanded"])} for row in reversed(rows)]
+
+    def set_card(self, tid, expanded):
+        with self.connect() as db:
+            if expanded is None:
+                db.execute("DELETE FROM task_cards WHERE task = ?", (tid,))
+            elif type(expanded) is bool:
+                db.execute("""INSERT OR REPLACE INTO task_cards SELECT id, ? FROM tasks WHERE id = ?""",
+                           (expanded, tid))
+            else:
+                raise TaskError("Invalid card state.")
+
+    @staticmethod
+    def native_parent(db, data, project):
+        parent = data.get("native_parent")
+        if not parent:
+            return str(uuid.uuid4()), None
+        row = db.execute("""SELECT tasks.*, root FROM tasks JOIN native_turns ON task = id
+                            WHERE id = ? AND status = 'completed' AND project = ? AND source IS ?
+                            AND NOT EXISTS (SELECT 1 FROM native_turns WHERE parent = ?)""",
+                         (parent, project, data["source"], parent)).fetchone()
+        if row:
+            previous = json.loads(row["input"])
+            session_id = json.loads(row["result"]).get("executor_session")
+            if session_id and all(previous[key] == data[key] for key in ("executor", "model")):
+                return row["root"], session_id
+        raise TaskError("Resume the latest completed turn in the same project, conversation and agent.", 409)
+
     def review(self, tid: str) -> None:
         with self.connect() as db:
             db.execute("""DELETE FROM task_notifications WHERE task = ?
@@ -508,6 +545,15 @@ class Tasks:
                 raise TaskError("Choose an approval level.")
         elif {"approval", "bindings", "coordinate", "limits", "delegates", "routing"} & body.keys():
             raise TaskError("Approval levels require a supported workflow.", 409)
+        if body.get("native") or "native_parent" in body:
+            if body.get("native") is not True or executor not in EXTERNAL or plan:
+                raise TaskError("Native sessions require an external agent.", 409)
+            data["native"] = True
+            if "native_parent" in body:
+                parent = body["native_parent"]
+                if not isinstance(parent, str) or not parent or materials:
+                    raise TaskError("Choose a native turn without extra history.", 409)
+                data["native_parent"] = parent
         saved, project = json.dumps(data, sort_keys=True), str(cwd) if cwd else ""
         with self.lock:
             with self.connect() as db:
@@ -526,6 +572,11 @@ class Tasks:
                         state = "pending"
                     else:
                         runner = self.plan_runner(tid, data, cfg, Path(project))
+                elif data.get("native"):
+                    root, previous = self.native_parent(db, data, project)
+                    runner = self.executor(root, executor, connection, model, cwd)
+                    runner.native_session(self.path.parent / "native-sessions" / root, previous)
+                    db.execute("INSERT INTO native_turns VALUES (?, ?, ?)", (tid, root, data.get("native_parent")))
                 else:
                     runner = self.executor(tid, executor, connection, model, cwd)
                 db.execute("""INSERT INTO tasks (id, project, created, status, owner, title, source, input, result)
@@ -533,6 +584,8 @@ class Tasks:
                            (tid, project, time.time(), state, self.owner, data["goal"].splitlines()[0][:80],
                             source, saved))
                 db.execute("INSERT INTO workflow_runs VALUES (?, ?, NULL, ?)", (tid, tid, os.getpid()))
+                if body.get("inline") is True:
+                    db.execute("INSERT INTO task_cards VALUES (?, 1)", (tid,))
                 if plan:
                     self.event(db, tid, "approval", audit(scope, *decision, data, cfg.get("base")))
                 self.event(db, tid, "status", {"status": state})

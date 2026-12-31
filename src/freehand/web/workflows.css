@@ -275,3 +275,7 @@ main:has(.task-feed:not(:empty)) #dock { margin-bottom: 0; }
 .task-card .workflow-review-nodes:empty, .task-card .muted:empty { display: none; }
 .task-card .task-reply textarea { min-height: 52px; }
 .task-card .workflow-output { user-select: text; }
+.native-session:not([hidden]) { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-xs); }
+.execution-picker .native-session input, .workflow-form .native-session input {
+  flex: none; width: auto; margin: 0; accent-color: var(--accent);
+}

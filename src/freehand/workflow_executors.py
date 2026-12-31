@@ -296,6 +296,7 @@ class CommandTask:
             raise TaskError(f"Install {LABELS[name]} or make it available to the desktop service.", 409)
         if not command_available(name, self.binary):
             raise TaskError(f"Configure a native {LABELS[name]} executable for workflow tasks on Windows.", 409)
+        self.native_dir = None
         self.argv = [self.binary, *cli_args(name, model)]
         if name != "codex" and freehand_available():
             self.argv = [str(SEATBELT), "-p", PROJECT_READ_ONLY, "-D", f"PROJECT_DIR={cwd.resolve()}", *self.argv]
@@ -303,6 +304,29 @@ class CommandTask:
         self.cancelled = threading.Event()
         self.process = None
         self.on_process = None
+
+    def native_session(self, directory: Path, previous: str | None) -> None:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.native_dir = directory
+        if previous is not None:
+            pattern = (r"ses_[a-zA-Z0-9_-]{1,128}" if self.name == "opencode"
+                       else r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+            if not isinstance(previous, str) or not re.fullmatch(pattern, previous):
+                raise TaskError("This agent did not return a usable session ID.", 409)
+        if self.name == "codex":
+            self.argv.remove("--ephemeral")
+            if previous:
+                self.argv[-1:] = ["resume", previous, "-"]
+        elif self.name == "claude":
+            self.argv.remove("--no-session-persistence")
+            if previous:
+                self.argv.extend(["--resume", previous])
+        elif self.name == "pi":
+            self.argv.remove("--no-session")
+            self.argv.extend(["--session-dir", str(directory), "--session" if previous else "--session-id",
+                              previous or directory.name])
+        elif self.name == "opencode" and previous:
+            self.argv.extend(["--session", previous])
 
     def cancel(self) -> None:
         with self.lock:
@@ -316,6 +340,8 @@ class CommandTask:
         env = agent_environment(self.binary)
         if self.name == "opencode":
             env = opencode_environment(self.binary, run=True)
+            if self.native_dir:
+                env["OPENCODE_DB"] = str(self.native_dir / "session.sqlite")
             # OpenCode uses the inherited PWD to locate the project even when the process has a new working directory.
             env["PWD"] = str(self.cwd.resolve())
             try:
@@ -371,6 +397,8 @@ class CommandTask:
             raise TaskError(f"{LABELS[self.name]} did not complete the task{suffix}. Check its login and version.")
         if not isinstance(events.answer, str) or not events.answer.strip():
             raise TaskError(f"{LABELS[self.name]} completed without a text answer.")
+        if self.native_dir and self.name == "pi":
+            events.session = self.native_dir.name
         cost = events.cost
         return {"output": events.answer, "usage": events.usage,
                 "actual_model": events.model if isinstance(events.model, str) else None,

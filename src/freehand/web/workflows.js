@@ -1377,7 +1377,8 @@
           remember();
           try {
             const started = await api("/api/tasks", {
-              ...payload(), ...workflowOptions(), approval: level.value, id: initial.id, cwd: project, source,
+              inline: !!composerKey, ...payload(), ...workflowOptions(),
+              approval: level.value, id: initial.id, cwd: project, source,
             });
             keep(key, null);
             done(started);
@@ -1764,12 +1765,24 @@
   $("dock").before(feed);
   const threads = new Map();
   let thread = null;
+  const cardWrites = new Map();
+  function saveCard(id, expanded) {
+    if (!view.overview?.task_cards) return;
+    const queued = cardWrites.get(id) || Promise.resolve();
+    const write = queued.then(() => api("/api/tasks/" + id + "/card", { expanded }))
+      .catch(error => toast(error.message));
+    cardWrites.set(id, write);
+    write.then(() => { if (cardWrites.get(id) === write) cardWrites.delete(id); });
+  }
+
   function mountCard(id, expanded) {
     const card = el("details", "task-card");
     card.dataset.id = id;
     card.open = expanded;
     card.ontoggle = () => {
-      if (card.isConnected) thread.set(id, card.open);
+      if (!card.isConnected || thread.get(id) === card.open) return;
+      thread.set(id, card.open);
+      saveCard(id, card.open);
     };
     feed.append(card);
     void show(id, card);
@@ -1780,6 +1793,7 @@
     if (!thread || thread.has(id)) return;
     thread.set(id, true);
     mountCard(id, true);
+    saveCard(id, true);
     feed.scrollTop = feed.scrollHeight;
   }
 
@@ -1787,7 +1801,27 @@
     feed.replaceChildren();
     thread = null;
     if (key === null) return;
-    if (!threads.has(key)) threads.set(key, new Map());
+    if (!threads.has(key)) {
+      const current = new Map();
+      threads.set(key, current);
+      if (view.overview?.task_cards) {
+        const [project, source] = JSON.parse(key);
+        const query = new URLSearchParams(project ? { cwd: project } : { no_project: "1" });
+        if (source) query.set("source", source);
+        api("/api/task-cards?" + query).then(({ cards }) => {
+          const recent = [...current];
+          current.clear();
+          const before = feed.firstChild;
+          for (const { id, expanded } of cards) {
+            if (recent.some(([task]) => task === id)) continue;
+            current.set(id, expanded);
+            if (thread === current) feed.insertBefore(mountCard(id, expanded), before);
+          }
+          for (const [id, expanded] of recent) current.set(id, expanded);
+          if (current === thread && !recent.length) feed.scrollTop = feed.scrollHeight;
+        }).catch(error => toast(error.message));
+      }
+    }
     thread = threads.get(key);
     for (const [id, expanded] of thread) mountCard(id, expanded);
   }
@@ -1839,6 +1873,7 @@
       actions.append(button(tr("Details"), () => void show(id), "btn card-details"),
         button(tr("Hide card"), () => {
           thread.delete(id);
+          saveCard(id, null);
           card.remove();
           input.focus();
         }, "btn card-hide"));
@@ -2295,6 +2330,15 @@
           toast(tr("Template library") + " · " + result.name);
         }, id));
       }
+      if (card && task.status === "completed" && task.result.output && !actions.querySelector(".card-context")) {
+        actions.append(button(tr("Use as context"), () => {
+          const quote = [task.goal, task.result.output].join("\n\n").split("\n").map(line => "> " + line).join("\n");
+          const text = [input.value, quote].filter(Boolean).join("\n\n") + "\n\n";
+          if (text.length > 32000) return notice(tr("Select a shorter excerpt to use as context."));
+          setInput(text);
+          grow();
+        }, "btn card-context"));
+      }
       if (!task.workflow && task.status === "completed" && task.result.output
           && (task.executor === "model" || external.includes(task.executor)) && !panel.querySelector(".task-reply")) {
         panel.append(replyForm(task, card));
@@ -2425,6 +2469,12 @@
     question.placeholder = tr("Ask a follow-up");
     question.setAttribute("aria-label", question.placeholder);
     question.maxLength = 32000;
+    const resume = el("input");
+    resume.type = "checkbox";
+    resume.checked = !!(task.native && task.result.executor_session);
+    const option = el("label", "native-session");
+    option.append(resume, tr("Resume native session"));
+    option.hidden = !resume.checked;
     const previous = [task.materials, "User: " + task.goal, "Assistant: " + task.result.output]
       .filter(Boolean).join("\n\n");
     const preview = el("details"), history = el("pre", "workflow-preview-text raw");
@@ -2438,10 +2488,12 @@
     function update() {
       const available = Math.max(0, 32000 - question.value.trim().length - "\n\nMaterials:\n".length);
       history.textContent = previous.slice(Math.max(0, previous.length - available));
-      warning.hidden = previous.length <= available;
-      send.disabled = !question.value.trim() || !available;
+      preview.hidden = resume.checked;
+      warning.hidden = resume.checked || previous.length <= available;
+      send.disabled = !question.value.trim() || (!resume.checked && !available);
     }
     update();
+    resume.onchange = update;
     question.addEventListener("input", () => { keep(key, question.value); update(); });
     question.addEventListener("keydown", event => {
       if (event.key === "Enter" && !event.shiftKey && !composing(event)) {
@@ -2453,10 +2505,11 @@
     form.addEventListener("submit", async event => {
       event.preventDefault();
       if (send.disabled) return;
-      send.disabled = question.disabled = true;
+      send.disabled = question.disabled = resume.disabled = true;
       try {
         const next = await submit({ ...taskLocation(task.project, task.source), goal: question.value.trim(),
-          executor: task.executor, model: task.model, connection: task.connection, materials: history.textContent });
+          executor: task.executor, model: task.model, connection: task.connection, inline: !!card,
+          ...(resume.checked ? { native: true, native_parent: task.id } : { materials: history.textContent }) });
         keep(key, null);
         if (form.isConnected) {
           if (card) {
@@ -2466,10 +2519,10 @@
         }
       } catch (failure) {
         error.textContent = failure.message;
-        send.disabled = question.disabled = false;
+        send.disabled = question.disabled = resume.disabled = false;
       }
     });
-    form.append(preview, warning, question, error, send);
+    form.append(option, preview, warning, question, error, send);
     return form;
   }
 
@@ -2484,7 +2537,11 @@
     const scope = () => JSON.stringify([project(), view.session]);
     let current, generation = 0, catalog = [], profiles = [], loading = false;
     const active = () => !row.hidden && (mode.value !== "agent" || target.value !== "freehand");
-    row.append(mode, target, model, hint, loadAgain);
+    const native = el("input"), persist = el("label", "native-session");
+    native.type = "checkbox";
+    persist.append(native, tr("Save native session"));
+    persist.title = tr("The CLI stores this conversation locally for follow-ups.");
+    row.append(mode, target, model, hint, persist, loadAgain);
     row.hidden = true;
     $("input-wrap").before(row);
     model.maxLength = 1000;
@@ -2504,6 +2561,7 @@
       $("composer").classList.toggle("task-mode", active());
       $("composer").classList.toggle("external-mode", active() && !local);
       target.setAttribute("aria-label", tr(local ? "Connection" : workflow ? "Workflow" : "Agent"));
+      persist.hidden = !view.overview?.task_cards || !external.includes(target.value) || mode.value !== "agent";
       model.hidden = workflow || !active() || !target.value;
       model.placeholder = tr(local ? "Model" : "Use the CLI default");
       hint.textContent = tr(loading ? "Loading…" : local ? "Text only" : workflow ? "Review plan"
@@ -2512,6 +2570,7 @@
       loadAgain.hidden = !active() || loading;
     }
     function selectTarget() {
+      native.checked = false;
       model.value = mode.value === "model" ? profiles.find(p => p.id === target.value)?.model || ""
         : defaultFor(target.value);
       display();
@@ -2633,6 +2692,7 @@
           const local = mode.value === "model";
           if (local && !model.value.trim()) return model.focus();
           task = await create({ ...taskLocation(folder, source), goal: text, model: model.value.trim(),
+            inline: true, native: !persist.hidden && native.checked,
             executor: local ? "model" : target.value, connection: local ? target.value : null });
         }
         if (!task || scope() !== location || currentTask) return;

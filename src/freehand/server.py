@@ -753,7 +753,7 @@ class Hub:
         root = session.git_root(cwd.resolve()) if cwd else None
         project = str(root or cwd.resolve()) if cwd else None            # session.project_key(cwd)
         return {"version": __version__, "message_modes": ["steer", "queue"], "workflows": 1,
-                "workflow_revision": 4, "workflow_error": task_error,
+                "workflow_revision": 4, "task_cards": True, "workflow_error": task_error,
                 "task_groups": {key: group for key, group in task_groups.items() if not key or key in names},
                 "cwd": str(cwd) if cwd else None, "no_project": no_project,
                 "home": str(Path.home()), "sessions": rows,
@@ -1317,6 +1317,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json(hub.tasks.page(str(project) if project else None, all_projects=all_projects,
                                      query=query.get("q", ""), offset=int(offset), source=query.get("source", ""),
                                      before=before))
+        elif parts == ["api", "task-cards"]:
+            self.json({"cards": hub.tasks.cards(hub.location(query), query.get("source") or None)})
         elif parts == ["api", "task-executors"]:
             self.json(workflows.capabilities())
         elif parts == ["api", "workflow-templates"]:
@@ -1623,6 +1625,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not _interactive(info) or session.project_path(info) != (str(cwd) if cwd else None):
                     raise ApiError(409, "The source conversation belongs to another project.")
             return hub.tasks.start(cwd, data, source=source)
+        if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "card":
+            hub.tasks.set_card(parts[2], data.get("expanded"))
+            return {"ok": True}
         if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "retry":
             return hub.tasks.retry(parts[2], data)
         if len(parts) == 4 and parts[:2] == ["api", "tasks"] and parts[3] == "reconcile":

@@ -1990,3 +1990,60 @@ time.sleep(30)
     page.wait_for("document.querySelector('.task-card')?.dataset.status === 'stopped'")
     assert page.eval("$('composer').checkVisibility() && !document.querySelector('.task-card .task-reply')")
     assert not page.exceptions
+
+
+def test_composer_native_reload_and_context(client, chrome_page, monkeypatch, tmp_path):
+    from freehand import workflow_executors, workflows
+    from test_workflows import fake_cli
+
+    original = workflow_executors.cli_args
+    fake_cli(monkeypatch, tmp_path, """
+import json, sys
+prompt = sys.stdin.read()
+assert prompt in ('original', 'continue') and '--no-session' not in sys.argv
+assert sys.argv[-2] == ('--session-id' if prompt == 'original' else '--session')
+msg = dict(role='assistant', content=[dict(type='text', text=prompt + ' reply')], stopReason='stop')
+print(json.dumps(dict(type='agent_end', messages=[msg])))
+""")
+    entry = workflow_executors.cli_args("pi", None)[0]
+    monkeypatch.setattr(workflow_executors, "cli_args", lambda name, model: [entry, *original(name, model)])
+    monkeypatch.setattr(workflows, "agent_binary", lambda name: "pi" if name == "pi" else None)
+    page = chrome_page
+    start_picker(page, client, "agent")
+    sid = page.eval("view.session")
+    page.eval("""targetPicker.value = 'pi'; targetPicker.dispatchEvent(new Event('change'));
+        document.querySelector('.execution-picker .native-session input').click();
+        setInput('original'); grow(); $('composer').requestSubmit()""")
+    page.wait_for("document.querySelector('.task-reply .native-session input')?.checked")
+    page.call("Page.navigate", {"url": "about:blank"})
+    page.wait_for("location.href === 'about:blank'")
+    start(page, client, sid)
+    page.wait_for("document.querySelector('.task-reply .native-session input')?.checked")
+    page.eval("""const reply = document.querySelector('.task-reply textarea');
+        reply.value = 'continue'; reply.dispatchEvent(new Event('input')); reply.form.requestSubmit()""")
+    page.wait_for("document.querySelector('.task-card:last-child .workflow-output')?.textContent === 'continue reply'")
+    page.eval("""const picker = document.querySelector('.execution-picker select');
+        picker.value = 'workflow'; picker.dispatchEvent(new Event('change'));
+        setInput('Analyze'); document.querySelector('.task-card:last-child .card-context').click()""")
+    assert page.eval("input.value.trim()") == "Analyze\n\n> continue\n> \n> continue reply"
+    assert not page.exceptions
+    page.wait_for("""(async () => {
+        const { cards } = await api('/api/task-cards?' + new URLSearchParams({
+            cwd: view.state.project, source: view.session
+        }));
+        return cards.length === 2 && !cards[0].expanded && cards[1].expanded;
+    })()""")
+    page.eval("document.querySelector('.task-card:last-child .card-hide').click()")
+    page.wait_for("""(async () => {
+        const { cards } = await api('/api/task-cards?' + new URLSearchParams({
+            cwd: view.state.project, source: view.session
+        }));
+        return cards.length === 1 && !cards[0].expanded;
+    })()""")
+    page.call("Page.navigate", {"url": "about:blank"})
+    page.wait_for("location.href === 'about:blank'")
+    start(page, client, sid)
+    page.wait_for("document.querySelector('.task-card .workflow-output')?.textContent === 'original reply'")
+    assert page.eval("document.querySelectorAll('.task-card').length === 1")
+    assert not page.eval("document.querySelector('.task-card').open")
+    assert not page.exceptions

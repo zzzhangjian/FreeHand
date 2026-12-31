@@ -424,3 +424,61 @@ def test_opencode_incompatible_version_disables_probe_and_run(client, monkeypatc
     wait_until(lambda: client.request(path)[1]["status"] == "failed")
     assert "version 1.19.6 or later" in client.request(path)[1]["result"]["error"]
     assert called == [["/installed/opencode", "--version"]] * 2
+
+
+@pytest.mark.parametrize("executor", workflow_executors.EXTERNAL)
+def test_native_session_and_persistent_cards(client, tmp_path, monkeypatch, executor):
+    original = workflow_executors.cli_args
+    sid = str(uuid4()) if executor != "opencode" else "ses_local123"
+    fake_cli(monkeypatch, tmp_path, f"""
+import json, os, sys
+name, sid = {executor!r}, {sid!r}
+args = sys.argv[1:]
+prompt = sys.stdin.read()
+assert prompt in ("first", "next")
+again = prompt == "next"
+if name == "codex":
+    assert "--ephemeral" not in args and "read-only" in args
+    assert (args[-3:] == ["resume", sid, "-"]) == again
+    events = [dict(type="thread.started", thread_id=sid),
+              dict(type="item.completed", item=dict(type="agent_message", text="ok")),
+              dict(type="turn.completed", usage={{}})]
+elif name == "claude":
+    assert "--no-session-persistence" not in args and "--restricted" in args
+    assert (args[-2:] == ["--resume", sid]) == again
+    events = [dict(type="result", subtype="success", result="ok", session_id=sid)]
+elif name == "pi":
+    assert "--no-session" not in args and "--offline" in args
+    assert args[-2] == ("--session" if again else "--session-id")
+    assert args[-3].endswith(args[-1])
+    msg = dict(role="assistant", content=[dict(type="text", text="ok")], stopReason="stop")
+    events = [dict(type="agent_end", messages=[msg])]
+else:
+    assert os.environ["OPENCODE_DB"].endswith("session.sqlite")
+    assert (args[-2:] == ["--session", sid]) == again
+    events = [dict(type="step_start", sessionID=sid), dict(type="text", part=dict(text="ok")),
+              dict(type="step_finish", part=dict(reason="stop"))]
+for event in events:
+    print(json.dumps(event))
+""")
+    entry = workflow_executors.cli_args(executor, None)[0]
+    monkeypatch.setattr(workflow_executors, "cli_args", lambda name, model: [entry, *original(name, model)])
+    body = goal(executor=executor, native=True, inline=True, goal="first", model="fixture")
+    path = "/api/tasks/" + body["id"]
+    assert client.request("/api/tasks", body)[0] == 200
+    wait_until(lambda: client.request(path)[1]["status"] != "running")
+    assert client.request(path)[1]["status"] == "completed"
+    assert client.request(path + "/card", {"expanded": False})[0] == 200
+    assert workflows.Tasks().cards(client.hub.cwd, None) == [{"id": body["id"], "expanded": False}]
+    assert client.request("/api/task-cards?no_project=1")[1]["cards"] == []
+    reply = goal(executor=executor, native=True, native_parent=body["id"], goal="next", model="fixture")
+    for override in ({"no_project": True}, {"model": "other"}, {"materials": "duplicate"}, {"native": False}):
+        assert client.request("/api/tasks", {**reply, **override})[0] == 409
+    assert client.request("/api/tasks", reply)[0] == 200
+    assert client.request("/api/tasks", reply)[0] == 200
+    assert client.request("/api/tasks", {**reply, "id": str(uuid4())})[0] == 409
+    latest = "/api/tasks/" + reply["id"]
+    wait_until(lambda: client.request(latest)[1]["status"] != "running")
+    assert client.request(latest)[1]["status"] == "completed"
+    assert client.request(path + "/card", {"expanded": None})[0] == 200
+    assert client.request("/api/task-cards")[1]["cards"] == []
