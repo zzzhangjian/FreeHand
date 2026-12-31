@@ -180,6 +180,14 @@ def fake_cli(monkeypatch, tmp_path, script):
     entry.write_text(script, encoding="utf-8")
     monkeypatch.setattr(workflow_executors, "agent_binary", lambda _: sys.executable)
     monkeypatch.setattr(workflow_executors, "cli_args", lambda name, model: [str(entry), name, model or "default"])
+    run = workflow_executors.subprocess.run
+
+    def fixture_version(args, **kwargs):
+        if args == [sys.executable, "--version"]:
+            return workflow_executors.subprocess.CompletedProcess(args, 0, stdout=b"1.19.6\n")
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(workflow_executors.subprocess, "run", fixture_version)
 
 
 @pytest.mark.parametrize("executor", workflow_executors.EXTERNAL)
@@ -197,6 +205,16 @@ def test_external_executor_reads_stdout_and_stores_only_selected_fields(client, 
                    {"type": "result", "subtype": "success", "result": "Reviewed", "session_id": "fake-thread",
                     "usage": {"input_tokens": 3, "output_tokens": 2}}],
         "pi": [{"type": "tool_execution_start", "toolName": "read"}, {"type": "agent_end", "messages": [pi_message]}],
+        "opencode": [
+            {"type": "step_start", "sessionID": "fake-thread"},
+            {"type": "text", "part": {"text": "Reading"}},
+            {"type": "tool_use", "part": {"tool": "read", "state": {"output": "private diagnostic"}}},
+            {"type": "step_finish", "part": {"reason": "tool-calls", "tokens": {"input": 2, "output": 1},
+                                            "cost": 0.25}},
+            {"type": "step_start", "sessionID": "fake-thread"},
+            {"type": "text", "part": {"text": "Reviewed"}},
+            {"type": "step_finish", "part": {"reason": "stop", "tokens": {"input": 1, "output": 1}, "cost": 0.5}},
+        ],
     }
     project = str(client.hub.cwd.resolve())
     check_write = executor != "codex" and workflow_executors.freehand_available()
@@ -206,6 +224,12 @@ from pathlib import Path
 assert sys.argv[2] == 'chosen-model'
 assert sys.stdin.read() == '- Review the sample change'
 assert os.getcwd() == {project!r}
+if sys.argv[1] == 'opencode':
+    assert os.environ["OPENCODE_DISABLE_PROJECT_CONFIG"] == "1"
+    assert os.environ["PWD"] == {project!r}
+    assert json.loads(os.environ["OPENCODE_PERMISSION"]) == {{
+        "*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "list": "allow"
+    }}
 if {check_write!r}:
     try:
         Path("must-not-write.txt").write_text("fixture")
@@ -228,6 +252,8 @@ print('private diagnostic', file=sys.stderr)
     assert task["result"]["output"] == "Reviewed"
     assert task["result"]["usage"] == {"input_tokens": 3, "output_tokens": 2}
     assert any(event["kind"] == "tool" for event in task["events"])
+    if executor == "opencode":
+        assert task["result"]["cost_usd"] == 0.75 and task["result"]["executor_session"] == "fake-thread"
     assert "diagnostic" not in str(task)
     assert not (client.hub.cwd / "must-not-write.txt").exists()
 
@@ -251,7 +277,33 @@ def test_cli_launch_pins_read_only_options():
     codex = workflow_executors.cli_args("codex", None)
     claude = workflow_executors.cli_args("claude", None)
     pi = workflow_executors.cli_args("pi", None)
+    opencode = workflow_executors.cli_args("opencode", "fixture/model")
     assert "--sandbox" in codex and "read-only" in codex
     assert "never" in codex and "mcp_servers={}" in codex and "multi_agent" in codex
     assert "--restricted" in claude and "--strict-mcp-config" in claude and "Read,Glob,Grep" in claude
     assert "--no-extensions" in pi and "--no-mcp" in pi and "read,grep,find,ls" in pi
+    assert opencode == ["run", "--pure", "--format", "json", "--agent", "build", "--title", "WorkFreeHand task",
+                        "--model", "fixture/model"]
+
+
+def test_opencode_incompatible_version_disables_probe_and_run(client, monkeypatch):
+    monkeypatch.setattr(workflows, "agent_binary", lambda name: "/installed/opencode" if name == "opencode" else None)
+    monkeypatch.setattr(workflow_executors, "agent_binary", workflows.agent_binary)
+    called = []
+
+    def version(args, **kwargs):
+        called.append(args)
+        return workflows.subprocess.CompletedProcess(args, 0, stdout=b"2.7.0\n")
+
+    monkeypatch.setattr(workflows.subprocess, "run", version)
+    monkeypatch.setattr(workflow_executors.osutil, "popen", lambda *_args, **_kwargs: pytest.fail("Unexpected launch"))
+    tools = client.request("/api/task-executors/probe", {})[1]["tools"]
+    opencode = next(tool for tool in tools if tool["id"] == "opencode")
+    assert opencode["version"] == "2.7.0" and opencode["status"] == "unsupported"
+    assert opencode["execution"] == "unavailable"
+    body = goal(executor="opencode", no_project=True)
+    assert client.request("/api/tasks", body)[0] == 200
+    path = f"/api/tasks/{body['id']}"
+    wait_until(lambda: client.request(path)[1]["status"] == "failed")
+    assert "version 1.19.6 or later" in client.request(path)[1]["result"]["error"]
+    assert called == [["/installed/opencode", "--version"]] * 2

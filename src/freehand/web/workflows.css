@@ -26,4 +26,4 @@
 .workflow-row > svg { width: 15px; flex: none; color: var(--muted); }
 .workflow-count { flex: none; font-size: var(--text-xs); }
 .workflow-count[aria-pressed="true"] { background: var(--press); }
-.workflow-probes { margin-block: 8px; padding-inline-start: 20px; }
+.workflow-probes { margin-block: 8px; padding-inline-start: 20px; overflow-wrap: anywhere; }

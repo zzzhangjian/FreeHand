@@ -16,9 +16,9 @@ import uuid
 from freehand import connections, session
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled
-from freehand.workflow_executors import (CommandTask, EXTERNAL, FreehandTask, LABELS, OUTPUT_LIMIT, TOOL_TIMEOUT,
-                                        TaskError, agent_binary, agent_environment, command_available,
-                                        freehand_available)
+from freehand.workflow_executors import (CLI_VERSION, CommandTask, EXTERNAL, FreehandTask, LABELS, OUTPUT_LIMIT,
+                                        TOOL_TIMEOUT, TaskError, agent_binary, agent_environment, command_available,
+                                        freehand_available, opencode_environment, opencode_version_supported)
 from freehand.workbench import WorkbenchError
 
 ACTIVE = ("running", "stopping")
@@ -27,7 +27,7 @@ TOOLS = {
     "codex": (("exec", "--help"), ("--json", "--model")),
     "claude": (("--help",), ("--print", "--output-format")),
     "pi": (("--help",), ("--print", "--mode")),
-    "opencode": (("run", "--help"), ("--format", "--model")),
+    "opencode": (("run", "--help"), ("--format", "--model", "--pure", "--agent", "--title")),
 }
 MODEL_PROVIDERS = (providers.RESPONSES, providers.CHAT, providers.ANTHROPIC)
 TASK_SUMMARY = "id, project, created, status, owner, title, source"
@@ -46,24 +46,27 @@ def capabilities(probe: bool = False) -> dict:
                  "noninteractive": None,
                  "execution": "read_only" if command_available(name, path) else "unavailable"}
         if probe and path:
+            env = opencode_environment(path) if name == "opencode" else agent_environment(path)
             try:
                 result = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
-                                        cwd=Path.home(), timeout=4, env=agent_environment(path))
-                version = re.search(rb"\b\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?\b", result.stdout[:4096])
+                                        cwd=Path.home(), timeout=4, env=env)
+                version = CLI_VERSION.search(result.stdout[:4096])
                 entry.update(status="version_verified" if not result.returncode and version else "probe_failed",
                              version=version[0].decode() if not result.returncode and version else None,
                              exit_code=result.returncode)
+                if entry["version"] and name == "opencode" and not opencode_version_supported(version[0]):
+                    entry["status"] = "unsupported"
             except (OSError, subprocess.TimeoutExpired):
                 entry["status"] = "probe_failed"
             if entry["status"] == "version_verified":
                 try:
                     help_result = subprocess.run([path, *help_args], stdin=subprocess.DEVNULL, capture_output=True,
-                                                 cwd=Path.home(), timeout=4, env=agent_environment(path))
+                                                 cwd=Path.home(), timeout=4, env=env)
                     help_text = help_result.stdout[:100_000].decode(errors="replace")
                     entry["noninteractive"] = not help_result.returncode and all(flag in help_text for flag in flags)
                 except (OSError, subprocess.TimeoutExpired):
                     entry["noninteractive"] = False
-            if entry["status"] == "probe_failed" or entry["noninteractive"] is False:
+            if entry["status"] != "version_verified" or entry["noninteractive"] is False:
                 entry["execution"] = "unavailable"
         tools.append(entry)
     return {"connections": profiles, "active_connection": settings["active_connection"], "tools": tools,

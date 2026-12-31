@@ -157,6 +157,45 @@ print(json.dumps({'type': 'agent_end', 'messages': [
     assert not page.exceptions
 
 
+def test_desktop_task_keeps_unavailable_executor_in_draft(client, chrome_page, monkeypatch):
+    from freehand import workflows
+
+    monkeypatch.setattr(workflows, "agent_binary", lambda name: "/installed/opencode" if name == "opencode" else None)
+    run = workflows.subprocess.run
+
+    def version(args, **kwargs):
+        if args == ["/installed/opencode", "--version"]:
+            return workflows.subprocess.CompletedProcess(args, 0, stdout=b"2.7.0\n")
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(workflows.subprocess, "run", version)
+    page = chrome_page
+    page.set_viewport(1280, 800)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('en'); document.querySelector('.workflow-from-chat').click()")
+    page.wait_for("dialog.open && Boolean(dialog.querySelector('select option[value=opencode]:not(:disabled)'))")
+    page.eval("""const form = dialog.querySelector('form.workflow-form');
+        const mode = form.querySelector('select');
+        mode.value = 'opencode';
+        mode.dispatchEvent(new Event('change'));
+        const model = form.querySelector('input[placeholder="Use the CLI default"]');
+        model.value = 'fixture/model';
+        model.dispatchEvent(new Event('input', {bubbles: true}));
+        dialog.close();""")
+    monkeypatch.setattr(workflows, "agent_binary", lambda _: None)
+    page.eval("document.querySelector('.workflow-from-chat').click()")
+    page.wait_for("dialog.open && dialog.querySelector('select')?.value === 'opencode'")
+    assert page.eval("dialog.querySelector('.workflow-form button[type=submit]').disabled")
+    assert page.eval("dialog.querySelector('input[placeholder=\"Use the CLI default\"]').value") == "fixture/model"
+    monkeypatch.setattr(workflows, "agent_binary", lambda name: "/installed/opencode" if name == "opencode" else None)
+    page.eval("dialog.querySelector('details').open = true; dialog.querySelector('details button').click()")
+    page.wait_for("dialog.querySelector('.workflow-probes').textContent.includes('Unsupported version')")
+    assert page.eval("dialog.querySelector('select').value") == "opencode"
+    assert page.eval("dialog.querySelector('.workflow-form button[type=submit]').disabled")
+    assert not page.exceptions
+
+
 def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, chrome_page):
     from test_no_project import record
 

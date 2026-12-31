@@ -4,8 +4,8 @@
   const labels = { running: "Running", stopping: "Stopping…", completed: "Completed", failed: "Failed",
     stopped: "Stopped", unconfirmed: "Status unconfirmed" };
   const executors = { demo: "Offline example", model: "Model only", freehand: "Freehand", codex: "Codex",
-    claude: "Claude Code", pi: "Pi" };
-  const external = ["codex", "claude", "pi"];
+    claude: "Claude Code", pi: "Pi", opencode: "OpenCode" };
+  const external = ["codex", "claude", "pi", "opencode"];
   const group = (project) => view.overview?.task_groups?.[project || ""] || { items: [], active: 0, count: 0 };
   const enabled = () => Boolean(desktop && view.overview?.workflows === 1);
   const filters = new Set();
@@ -141,8 +141,7 @@
           || (external.includes(id) && !capable.tools.some((tool) => tool.id === id && tool.execution === "read_only"));
         return o;
       }));
-      const canUse = [...mode.options].some((o) => o.value === previous.executor && !o.disabled);
-      mode.value = canUse ? previous.executor : profiles.length ? "model" : "demo";
+      mode.value = Object.hasOwn(executors, previous.executor) ? previous.executor : profiles.length ? "model" : "demo";
       profile.append(...profiles.map((p) => option(p.id, p.name)));
       const wanted = previous.connection || capable.active_connection;
       if (profiles.some((p) => p.id === wanted)) profile.value = wanted;
@@ -160,6 +159,9 @@
       modelFields.append(field("Connection", profile), field("Model", model));
       const externalField = field("Model (optional)", externalModel);
       const describe = el("p", "muted");
+      const run = el("button", "btn ink", "Run task");
+      let submitting = false;
+      run.type = "submit";
       const payload = () => ({ id, goal: goal.value, executor: mode.value, connection: profile.value,
         model: (external.includes(mode.value) ? externalModel : model).value.trim(),
         source, ...(project === null ? { no_project: true } : { cwd: project }) });
@@ -168,32 +170,46 @@
         modelFields.hidden = !local;
         model.required = local;
         externalField.hidden = !external.includes(mode.value);
-        describe.textContent = tr({
+        const unavailable = Boolean(mode.selectedOptions[0]?.disabled);
+        run.disabled = unavailable || submitting;
+        const descriptions = {
           demo: "Runs a sample task locally without a model request.",
           model: "Only this text is sent to the selected connection. Tools are disabled.",
           freehand: "Freehand can run read-only shell commands without shell network access.",
           codex: "Codex uses its local login and its read-only sandbox.",
           claude: "Claude Code uses its local login and read-only file tools.",
           pi: "Pi uses its local login and read-only file tools.",
-        }[mode.value]);
+          opencode: "OpenCode 1.19.6 or later within 1.x uses its local provider login and read-only file tools.",
+          unavailable: "The selected executor is unavailable. Check its configuration.",
+        };
+        describe.textContent = tr(descriptions[unavailable ? "unavailable" : mode.value]);
       };
       const remember = () => keep(key, payload());
       form.addEventListener("input", remember);
       mode.addEventListener("change", () => { externalModel.value = ""; sync(); remember(); });
       profile.addEventListener("change", () => { model.value = defaultModel(); remember(); });
-      sync();
       const probes = el("details"), items = el("ul", "workflow-probes");
       const drawProbes = (tools) => items.replaceChildren(...tools.map((tool) => {
-        const version = tool.version || tr({ detected: "Detected", missing: "Missing",
-          probe_failed: "Version check failed" }[tool.status]);
-        const mode = tool.noninteractive === true ? tr("Non-interactive command detected")
+        const status = tr({ detected: "Detected", missing: "Missing", probe_failed: "Version check failed",
+          unsupported: "Unsupported version" }[tool.status] || "");
+        const support = tool.noninteractive === true ? tr("Non-interactive command detected")
           : tool.noninteractive === false ? tr("Non-interactive command unverified") : "";
-        const fields = [tool.id, version + (tool.exit_code ? ` (${tool.exit_code})` : ""), mode];
+        const fields = [executors[tool.id], tool.version, status + (tool.exit_code ? ` (${tool.exit_code})` : ""),
+          support, tool.path];
         return el("li", "", fields.filter(Boolean).join(" · "));
       }));
       const probe = button("Check versions", async () => {
         probe.disabled = true;
-        try { drawProbes((await api("/api/task-executors/probe", {})).tools); }
+        try {
+          const { tools } = await api("/api/task-executors/probe", {});
+          for (const o of mode.options) {
+            if (external.includes(o.value)) {
+              o.disabled = tools.find((tool) => tool.id === o.value)?.execution !== "read_only";
+            }
+          }
+          sync();
+          drawProbes(tools);
+        }
         catch (error) { items.replaceChildren(el("li", "", error.message)); }
         finally { probe.disabled = false; }
       });
@@ -201,14 +217,14 @@
       probes.append(el("summary", "", "External agent availability"), items, probe);
       const error = el("div", "workflow-error");
       error.setAttribute("role", "alert");
-      const run = el("button", "btn ink", "Run task");
-      run.type = "submit";
+      sync();
       form.append(field("Task goal", goal), field("Executor", mode), modelFields, externalField, describe, probes,
         error, run);
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         if (run.disabled) return;
-        run.disabled = true;
+        submitting = true;
+        sync();
         error.textContent = "";
         remember();
         try {
@@ -216,7 +232,7 @@
           keep(key, null);
           done(started);
           pollOverview(true);
-        } catch (failure) { error.textContent = failure.message; run.disabled = false; }
+        } catch (failure) { error.textContent = failure.message; submitting = false; sync(); }
       });
       box.append(title, el("p", "muted raw", project || tr("No project")), form);
       requestAnimationFrame(() => goal.focus());

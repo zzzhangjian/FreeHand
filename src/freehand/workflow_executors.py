@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -18,8 +19,11 @@ from freehand.runtime.agent import Agent, Cancelled
 OUTPUT_LIMIT = 64_000
 LINE_LIMIT = 512_000
 TOOL_TIMEOUT = 180
-EXTERNAL = ("codex", "claude", "pi")
-LABELS = {"freehand": "Freehand", "codex": "Codex", "claude": "Claude Code", "pi": "Pi"}
+EXTERNAL = ("codex", "claude", "pi", "opencode")
+LABELS = {"freehand": "Freehand", "codex": "Codex", "claude": "Claude Code", "pi": "Pi", "opencode": "OpenCode"}
+CLI_VERSION = re.compile(rb"\b\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?\b")
+OPENCODE_PERMISSIONS = {"*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "list": "allow"}
+OPENCODE_MIN_VERSION = (1, 19, 6)
 SEATBELT = Path("/usr/bin/sandbox-exec")
 BASH_PROFILE = """(version 1)
 (allow default)
@@ -51,6 +55,36 @@ def agent_binary(name: str) -> str | None:
 def agent_environment(binary: str) -> dict[str, str]:
     # Finder's environment can find the script through a fallback directory while its shebang still needs Node.
     return {**os.environ, "PATH": str(Path(binary).parent) + os.pathsep + os.environ.get("PATH", os.defpath)}
+
+
+def opencode_version_supported(version: bytes) -> bool:
+    return bool(re.fullmatch(rb"1\.\d+\.\d+", version)
+                and tuple(map(int, version.split(b"."))) >= OPENCODE_MIN_VERSION)
+
+
+def opencode_environment(binary: str, *, run: bool = False) -> dict[str, str]:
+    root = (auth.home() / "workflow-opencode").resolve()
+    env = {key: value for key, value in agent_environment(binary).items() if not key.startswith("OPENCODE_")}
+    data = Path(env.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    if not data.is_absolute() or not (data / "opencode").is_dir():
+        data = root / "data"
+    if run:
+        try:
+            credentials = json.loads((data / "opencode/auth.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            credentials = {}
+        if isinstance(credentials, dict) and any(
+            isinstance(value, dict) and value.get("type") == "wellknown" for value in credentials.values()
+        ):
+            raise TaskError("OpenCode loads remote configuration through this login. Use a provider API key.")
+    # Isolate config and session storage while keeping OpenCode's provider login in its standard data folder.
+    config = {"permission": OPENCODE_PERMISSIONS, "share": "disabled", "autoupdate": False,
+              "agent": {"build": {"permission": OPENCODE_PERMISSIONS}}}
+    env.update(XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(data), XDG_CACHE_HOME=str(root / "cache"),
+               XDG_STATE_HOME=str(root / "state"), OPENCODE_TEST_HOME=str(root),
+               OPENCODE_DISABLE_PROJECT_CONFIG="1", OPENCODE_DISABLE_AUTOUPDATE="1", OPENCODE_DB=":memory:",
+               OPENCODE_CONFIG_CONTENT=json.dumps(config), OPENCODE_PERMISSION=json.dumps(OPENCODE_PERMISSIONS))
+    return env
 
 
 def command_available(name: str, binary: str | None) -> bool:
@@ -126,6 +160,8 @@ def cli_args(name: str, model: str | None) -> list[str]:
         return ["--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages",
                 "--restricted", "--safe-mode", "--no-session-persistence", "--strict-mcp-config",
                 "--disable-slash-commands", *choice, "--tools", "Read,Glob,Grep"]
+    if name == "opencode":
+        return ["run", "--pure", "--format", "json", "--agent", "build", "--title", "WorkFreeHand task", *choice]
     return ["--mode", "json", "--print", "--no-session", "--no-extensions", "--no-mcp", "--no-skills",
             "--no-prompt-templates", "--no-approve", "--offline", "--tools", "read,grep,find,ls", *choice]
 
@@ -209,6 +245,30 @@ class Events:
             if costs and all(type(cost) in (float, int) and math.isfinite(cost) and cost >= 0 for cost in costs):
                 self.cost = sum(costs)
 
+    def opencode(self, event: dict) -> None:
+        kind, part = event.get("type"), event.get("part") or {}
+        if kind == "step_start":
+            self.session = event.get("sessionID")
+            self.answer = ""
+            self.done = False
+        elif kind == "text" and isinstance(part.get("text"), str):
+            text = part["text"]
+            self.answer = (self.answer + text)[:OUTPUT_LIMIT + 1]
+            self.emit(text)
+        elif kind == "tool_use":
+            self.tool(part.get("tool", ""), False)
+        elif kind == "step_finish":
+            self.done = part.get("reason") == "stop"
+            counts = token_usage(part.get("tokens"), "input", "output")
+            if counts:
+                previous = self.usage or {}
+                self.usage = {key: previous.get(key, 0) + count for key, count in counts.items()}
+            cost = part.get("cost")
+            if type(cost) in (int, float) and math.isfinite(cost) and cost >= 0:
+                self.cost = (self.cost or 0) + cost
+        elif kind == "error":
+            self.failed = True
+
 
 class CommandTask:
     def __init__(self, name: str, cwd: Path, model: str | None) -> None:
@@ -234,6 +294,19 @@ class CommandTask:
     def run_task(self, goal, emit, tool) -> dict:
         events = Events(emit, tool)
         read_event = getattr(events, self.name)
+        env = agent_environment(self.binary)
+        if self.name == "opencode":
+            env = opencode_environment(self.binary, run=True)
+            # OpenCode uses the inherited PWD to locate the project even when the process has a new working directory.
+            env["PWD"] = str(self.cwd.resolve())
+            try:
+                result = subprocess.run([self.binary, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
+                                        cwd=Path.home(), env=env, timeout=4)
+            except (OSError, subprocess.TimeoutExpired):
+                raise TaskError("Could not check the OpenCode version. Check its installation.") from None
+            version = CLI_VERSION.search(result.stdout[:4096])
+            if result.returncode or not version or not opencode_version_supported(version[0]):
+                raise TaskError("WorkFreeHand requires a working OpenCode 1.x release, version 1.19.6 or later.")
         # Keep prompts out of process arguments, and do not persist arbitrary CLI stderr or raw event payloads.
         with tempfile.TemporaryFile() as prompt:
             prompt.write(goal.encode("utf-8"))
@@ -244,7 +317,7 @@ class CommandTask:
                 try:
                     proc = osutil.popen(self.argv, cwd=self.cwd,
                                         stdin=prompt, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                        env=agent_environment(self.binary))
+                                        env=env)
                 except OSError:
                     raise TaskError(f"Could not start {LABELS[self.name]}. Check its installation.") from None
                 self.process = proc
