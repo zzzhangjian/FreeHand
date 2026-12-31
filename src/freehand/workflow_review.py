@@ -76,8 +76,56 @@ INSTRUCTIONS = {
         "review": "Independently assess the exact patch against requirements and test evidence.",
         "lead": "Report the changes, actual test evidence, review outcome and residual risks. No merge has occurred.",
     },
+    "sequential": {
+        "lead": "Check the design against constraints and deliver a checklist.",
+        "scope": "Extract constraints and measurable success criteria.",
+        "design": "Design a solution satisfying each criterion.",
+    },
+    "orchestrator": {
+        "lead": "Reconcile worker results against both assignments and flag gaps.",
+        "plan": "Split the goal into two complementary assignments A and B with acceptance criteria.",
+        "worker_a": "Complete assignment A and cite evidence.",
+        "worker_b": "Complete assignment B and cite evidence.",
+    },
+    "router": {
+        "lead": "Check the specialty choice and return the answer with any limitations.",
+        "classify": "Choose a specialty and explain the choice. Specify the task and evidence needed.",
+        "specialist": "Apply the selected specialty to answer the request within available capabilities.",
+    },
+    "handoff": {
+        "lead": "Check the resolution against the brief and identify unresolved issues.",
+        "intake": "Write a handoff with facts, decisions, open questions and next action.",
+        "owner": "Use the brief to resolve the case and document remaining blockers.",
+    },
+    "hierarchy": {
+        "lead": "Combine team assessments into a release recommendation and list blockers.",
+        "engineering": "Assess technical readiness from the engineering findings.",
+        "analysis": "Identify technical dependencies and failure modes.",
+        "operations": "Assess operational readiness from the recovery findings.",
+        "recovery": "Evaluate rollback options and monitoring gaps.",
+    },
+    "blackboard": {
+        "lead": "Merge annotations by entry ID and publish the updated board with conflicts.",
+        "board": "Create numbered entries for facts, sources and uncertainties.",
+        "audit": "Annotate unsupported entries by ID and suggest corrections.",
+        "gaps": "Propose missing entries and link them to existing IDs.",
+    },
+    "event-driven": {
+        "lead": "Summarize impact, response and verification steps. Distinguish proposed "
+                "actions from completed ones.",
+        "event": "Extract event type, timestamp, affected resources and missing fields from supplied data.",
+        "response": "Recommend actions, escalation conditions and checks for this event.",
+    },
 }
-TARGETS = {"bug-fix": ("implement",), "research": ("topic_a", "topic_b"),
+TARGETS = {
+    "sequential": ("design",),
+    "orchestrator": ("worker_a", "worker_b",),
+    "router": ("specialist",),
+    "handoff": ("owner",),
+    "hierarchy": ("engineering", "operations",),
+    "blackboard": ("audit", "gaps",),
+    "event-driven": ("response",),
+    "bug-fix": ("implement",), "research": ("topic_a", "topic_b"),
            "debate": ("a", "b"), "batch": ("odd", "even"),
            "code-review": ("correctness", "coverage"), "task-division": ("first", "second"),
            "draft-review": ("revise",), "feature-delivery": ("implement",)}
@@ -351,6 +399,13 @@ class PlanRun:
             for key in pending:
                 record(key, "blocked")
             pending.clear()
+
+        if self.coordinated and self.kind == "hierarchy":
+            for parent, child in (("engineering", "analysis"), ("operations", "recovery")):
+                if child in pending and child not in focus and not assign(parent, {"focus": focus[parent]}):
+                    pending.pop(parent, None)
+                    pending.pop(child)
+                    record(child, "blocked")
 
         with ThreadPoolExecutor(max_workers=self.limits["parallel"]) as pool:
             while pending or running:

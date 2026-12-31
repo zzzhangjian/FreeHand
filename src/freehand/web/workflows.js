@@ -1449,6 +1449,13 @@
 
   function suggestWorkflows(goal, host, project, choose) {
     const rules = [
+      ["sequential", /\bsequential\b/i],
+      ["orchestrator", /\borchestrator\b/i],
+      ["router", /\brouter\b/i],
+      ["handoff", /\bhandoff\b/i],
+      ["hierarchy", /\bhierarchy\b/i],
+      ["blackboard", /\bblackboard\b/i],
+      ["event-driven", /\bevent-driven\b/i],
       ["batch", /\b(batch|bulk|each line)\b/i],
       ["bug-fix", /\b(debug|fix|troubleshoot|crash)\b/i],
       ["feature-delivery", /\b(implement|build|add)\b/i],

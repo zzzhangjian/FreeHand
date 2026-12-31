@@ -112,6 +112,87 @@ BUILT_INS = {
             node("even", "Even items", "偶数项", "lead"),
         ],
     },
+    ("sequential", 1): {
+        "keywords_zh": ["串行流水线"],
+        "name": "Sequential pipeline", "name_zh": "串行流水线", "max_depth": 2,
+        "example": "Turn requirements into a design and then a delivery checklist.",
+        "example_zh": "从需求提炼约束，形成设计并输出交付清单。",
+        "nodes": [
+            node("lead", "Coordinator", "统筹", None, "scope", "design"),
+            node("scope", "Requirements analyst", "需求分析", "lead"),
+            node("design", "Designer", "方案设计", "lead", "scope"),
+        ],
+    },
+    ("orchestrator", 1): {
+        "keywords_zh": ["主控与执行者"],
+        "name": "Orchestrator and workers", "name_zh": "主控与执行者", "max_depth": 2,
+        "example": "Plan two assignments, execute both and reconcile gaps.",
+        "example_zh": "制定两项分工，分别执行，再由主控核对缺口。",
+        "nodes": [
+            node("lead", "Coordinator", "统筹", None, "plan", "worker_a", "worker_b"),
+            node("plan", "Planner", "任务规划", "lead"),
+            node("worker_a", "Worker A", "执行者甲", "lead", "plan"),
+            node("worker_b", "Worker B", "执行者乙", "lead", "plan"),
+        ],
+    },
+    ("router", 1): {
+        "keywords_zh": ["智能路由"],
+        "name": "Specialist routing", "name_zh": "智能路由", "max_depth": 2,
+        "example": "Classify a request and have one worker adopt the recommended specialty.",
+        "example_zh": "分类请求，由固定执行节点按推荐的专业角色处理。",
+        "nodes": [
+            node("lead", "Coordinator", "统筹", None, "classify", "specialist"),
+            node("classify", "Router", "请求分类", "lead"),
+            node("specialist", "Specialist", "专业处理", "lead", "classify"),
+        ],
+    },
+    ("handoff", 1): {
+        "keywords_zh": ["任务交接"],
+        "name": "Task handoff", "name_zh": "任务交接", "max_depth": 2,
+        "example": "Prepare a case brief and have the next owner resolve it.",
+        "example_zh": "整理交接单，由接手人处理并记录未决事项。",
+        "nodes": [
+            node("lead", "Coordinator", "统筹", None, "intake", "owner"),
+            node("intake", "Outgoing owner", "移交人", "lead"),
+            node("owner", "Incoming owner", "接手人", "lead", "intake"),
+        ],
+    },
+    ("hierarchy", 1): {
+        "keywords_zh": ["层级式团队"],
+        "name": "Hierarchical teams", "name_zh": "层级式团队", "max_depth": 3,
+        "example": "Compare engineering and operations readiness through two team leads.",
+        "example_zh": "由技术和运维两组分别评估，通过组长逐级汇总上线条件。",
+        "nodes": [
+            node("lead", "Coordinator", "统筹", None, "engineering", "operations"),
+            node("engineering", "Engineering lead", "技术组长", "lead", "analysis"),
+            node("analysis", "Engineer", "工程师", "engineering"),
+            node("operations", "Operations lead", "运维组长", "lead", "recovery"),
+            node("recovery", "Recovery analyst", "恢复分析", "operations"),
+        ],
+    },
+    ("blackboard", 1): {
+        "keywords_zh": ["共享黑板快照"],
+        "name": "Shared blackboard snapshot", "name_zh": "共享黑板快照", "max_depth": 2,
+        "example": "Build an evidence board and merge two independent sets of annotations.",
+        "example_zh": "建立证据清单，两方基于同一快照独立标注后合并。",
+        "nodes": [
+            node("lead", "Coordinator", "统筹", None, "board", "audit", "gaps"),
+            node("board", "Board editor", "黑板编辑", "lead"),
+            node("audit", "Evidence checker", "证据核对", "lead", "board"),
+            node("gaps", "Gap analyst", "缺口分析", "lead", "board"),
+        ],
+    },
+    ("event-driven", 1): {
+        "keywords_zh": ["事件驱动"],
+        "name": "Event response (single run)", "name_zh": "事件驱动（单次响应）", "max_depth": 2,
+        "example": "Analyze one supplied event and prepare a response. No live subscription.",
+        "example_zh": "分析材料中的单次事件并输出响应方案，不持续监听。",
+        "nodes": [
+            node("lead", "Coordinator", "统筹", None, "event", "response"),
+            node("event", "Event analyst", "事件解析", "lead"),
+            node("response", "Responder", "事件响应", "lead", "event"),
+        ],
+    },
 }
 
 

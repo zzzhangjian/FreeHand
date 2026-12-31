@@ -16,6 +16,30 @@ def responses(*steps):
     return FakeResponses([[say(s)] for s in steps])
 
 
+@pytest.mark.parametrize("template,roles", [
+    ("sequential", "scope design"),
+    ("orchestrator", "plan worker_a worker_b"),
+    ("router", "classify specialist"),
+    ("handoff", "intake owner"),
+    ("hierarchy", "engineering analysis operations recovery"),
+    ("blackboard", "board audit gaps"),
+    ("event-driven", "event response"),
+])
+def test_classic_workflow(client, template, roles):
+    assignments = {key: key for key in roles.split()}
+    plans = [json.dumps(assignments)]
+    if template == "hierarchy":
+        plans = ['{"engineering":"tech","operations":"ops"}', '{"analysis":"dependencies"}',
+                 '{"recovery":"rollback"}']
+    fake = responses(*plans, *assignments, ACCEPT)
+    try:
+        task = finish(client, start(client, fake, template, approval="full", limits={"parallel": 1}))
+        assert task["status"] == "completed", task["result"]
+        assert len(fake.requests) == len(plans) + len(assignments) + 1
+    finally:
+        fake.close()
+
+
 @pytest.mark.parametrize("template,steps", [
     ("bug-fix", ['{"reproduce":"case","cause":"primary","alternative":"other","implement":"patch","test":"same"}',
                  "case evidence", "root cause", "alternative ruled out", PATCH, PASS, ACCEPT]),
