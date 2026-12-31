@@ -1,13 +1,13 @@
 /* WorkFreeHand's desktop surfaces and pane layout. The browser uses the upstream layout. */
 :root.desktop {
-  --bg: light-dark(#fafbf8, #171e1b);
-  --side: light-dark(#eff2ec, #111815);
-  --raised: light-dark(#fff, #202a24);
-  --hair: light-dark(#d9e0d7, #303e35);
-  --faint: light-dark(#606c63, #9ca9a0);
+  --bg: light-dark(#fff, #1e1e20);
+  --side: light-dark(#f5f5f5, #19191b);
+  --raised: light-dark(#fff, #28282a);
+  --hair: light-dark(#dedede, #39393d);
+  --faint: light-dark(#737373, #aaaab0);
   --accent: light-dark(#27604a, #87d5ad);
-  --workspace-selection: light-dark(#dcebe2, #263f32);
-  --workspace-toolbar-height: 52px;
+  --workspace-selection: light-dark(#dedede, #39393d);
+  --workspace-toolbar-height: 38px;
 }
 
 .desktop-wordmark { display: none; }
@@ -31,7 +31,7 @@
   color: var(--bg);
 }
 
-.desktop #app { --drawer-width: 360px; }
+.desktop #app { --drawer-width: 294px; }
 .desktop #head,
 .desktop #drawer > header {
   min-height: var(--workspace-toolbar-height);
@@ -53,7 +53,7 @@
 @media (1120px < width <= 1320px) {
   .desktop #app.drawer:not(.noside) {
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr)
-      minmax(340px, min(var(--drawer-width), calc(100vw - var(--sidebar-width) - 350px)));
+      minmax(290px, min(var(--drawer-width), calc(100vw - var(--sidebar-width) - 350px)));
   }
   .desktop #app.drawer #side {
     position: relative;
@@ -70,10 +70,10 @@
   .desktop.mac #app.drawer:not(.noside) #head { padding-left: 24px; }
 }
 
-.desktop #composer { padding: 13px 6px 6px 16px; border-radius: 15px; box-shadow: 0 1px 3px #0001; }
+.desktop #composer { padding: 13px 6px 6px 16px; border-radius: var(--radius-xl); box-shadow: 0 1px 3px #0001; }
 .desktop #composer .bar { align-items: center; gap: 2px; }
 .desktop #composer .bar > .icon { flex: none; margin: 0; color: var(--muted); }
-.desktop #composer .bar #model { margin: 0 4px; gap: 8px; font-size: 12px; }
+.desktop #composer .bar #model { margin: 0 4px; gap: 8px; font-size: var(--text-s); }
 .desktop #send { width: 32px; height: 32px; flex: none; margin-left: 6px; border-radius: 50%;
   color: var(--raised); background: var(--ink); }
 .desktop #send.empty { opacity: .72; }
@@ -81,7 +81,7 @@
   background: conic-gradient(currentColor var(--used), var(--edge) 0);
   mask: radial-gradient(circle, transparent 5.5px, black 6px); }
 .chat-location { display: flex; align-items: center; gap: 12px; padding: 7px 12px 0;
-  color: var(--muted); font-size: 11px; }
+  color: var(--muted); font-size: var(--text-xs); }
 .chat-location > span, .chat-location .branch { display: inline-flex; align-items: center; gap: 4px;
   min-width: 0; color: inherit; font: inherit; padding: 0; }
 .chat-location .raw { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -89,3 +89,59 @@
 .chat-location .branch { font-family: var(--mono); }
 .chat-location .branch:hover { color: var(--ink); }
 .chat-location .branch .i:last-child { display: none; }
+
+:root.desktop {
+  --sidebar-width: clamp(268px, 22vw, 334px);
+  --muted: light-dark(#666, #bbb);
+  --link: light-dark(#1654ad, #92baff);
+  --hover: light-dark(#0000000a, #ffffff0d);
+  --press: light-dark(#00000010, #ffffff16);
+}
+@media (width > 1320px) {
+  .desktop #app.drawer:not(.noside) {
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr)
+      minmax(290px, min(var(--drawer-width), calc(100vw - var(--sidebar-width) - 350px)));
+  }
+}
+.desktop #side { padding: 0 8px 8px 47px; }
+.desktop.mac #side { padding-top: 0; }
+.desktop .brand { height: 38px; flex: none; padding: 0; margin-left: -35px; }
+.desktop.mac .brand { margin-left: 40px; }
+.desktop.mac .drag { width: 100%; height: 38px; }
+.desktop.mac .brand-tools { position: relative; -webkit-app-region: no-drag; }
+.desktop .desktop-wordmark { font-size: var(--text-m); }
+.desktop .desktop-wordmark > span { display: none; }
+.desktop .brand .logo { min-width: 0; overflow: hidden; }
+.workspace-rail { position: absolute; inset: 46px auto 8px 0; width: 39px; border-right: 1px solid var(--hair);
+  display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.workspace-rail button:last-child { margin-top: auto; }
+.workspace-rail button:hover, .desktop #quick { background: var(--press); }
+.desktop .primary-nav { margin-bottom: 2px; }
+.desktop #quick { order: -1; min-height: 32px; padding: 6px 9px; font-weight: 550; }
+.desktop #quick:hover { background: var(--workspace-selection); }
+.desktop .primary-nav .new { background: transparent; }
+.desktop .primary-nav .new:hover { background: var(--hover); }
+.desktop .proj-head { color: var(--ink); font-size: var(--text-m); font-weight: 600; gap: 7px; padding-block: 8px; }
+.project-initials { flex: none; display: grid; place-items: center; width: 20px; height: 20px;
+  border-radius: var(--radius-xs); font-size: var(--text-xs); overflow: hidden; line-height: 20px;
+  background: hsl(var(--hue) 60% 90%); color: hsl(var(--hue) 48% 28%); }
+.desktop .proj.here { background: var(--hover); border-radius: var(--radius-l); }
+.desktop .side-foot, .desktop #projects { border-top: 1px solid var(--hair); }
+.desktop #head, .desktop #drawer > header { padding-block: 3px; gap: 6px; }
+.desktop #head { padding-right: 8px; }
+@media (width > 1120px) {
+  .desktop #app:not(.noside) #head { padding-left: 8px; }
+}
+.desktop .head-context { background: var(--workspace-selection); border-radius: var(--radius-m); max-width: 240px;
+  padding: 4px 11px; flex-direction: row; align-items: center; gap: 7px; }
+.desktop .head-context::before { content: ""; width: 3px; height: 10px; flex: none;
+  background: repeating-linear-gradient(#cf691f 0 2px, transparent 2px 4px); }
+.desktop #crumb { display: none; }
+.desktop #head h1 { font-size: var(--text-s); line-height: 19px; }
+.desktop #drawer { background: light-dark(#fafafa, #19191b); }
+.desktop #drawer > header { padding-inline: 9px; background: var(--side); }
+.desktop .drawer-tabs button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; }
+.desktop .drawer-tabs .i { width: 16px; height: 16px; }
+.desktop #drawer .file-row .file-name.btn { font-size: var(--text-s); padding-block: 4px; }
+.desktop .you > .text { background: light-dark(#f0f0f0, #323236); border-radius: var(--radius-xl); }
+.desktop #dock > *, .desktop #log > * { max-width: 736px; }

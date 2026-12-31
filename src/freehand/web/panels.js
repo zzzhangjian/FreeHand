@@ -480,6 +480,30 @@
     if (key === "changes") return guard(showChanges)();
     return window.freehandWorkbench.open(key);
   }
+  const panelIcons = { changes: "code", files: "folder", git: "gitbranch", preview: "globe" };
+  if (desktop) {
+    const rail = el("nav", "workspace-rail");
+    rail.setAttribute("aria-label", tr("Navigation"));
+    const shortcut = (name, label, action) => {
+      const item = button("icon", tr(label), icon(name));
+      item.addEventListener("click", action);
+      rail.append(item);
+      return item;
+    };
+    shortcut("folderOpen", "Projects", () => {
+      if (!$("sidebar-history").hidden) $("history-back").click();
+      if ($("projects").classList.contains("folded")) $("projects-heading").querySelector("button").click();
+      $("projects").scrollIntoView({ block: "start" });
+      $("projects-heading").querySelector("button").focus({ preventScroll: true });
+    });
+    shortcut("activity", "Activity", () => $("inbox").click());
+    shortcut("taskShield", "Workflows", () => openSettings("workflows"));
+    shortcut("gear", "Settings", () => $("settings").click());
+    $("side").append(rail);
+    const create = button("icon workspace-create", tr("New conversation"), icon("plus"));
+    create.addEventListener("click", () => $("new").click());
+    $("head").querySelector(".head-context").after(create);
+  }
   function drawTabs(kind) {
     const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.panel : null;
     // a document open from the list is not the list: the panel goes back to it instead
@@ -490,7 +514,8 @@
     if (active === "tasks") $("inbox").setAttribute("aria-current", "page");
     else $("inbox").removeAttribute("aria-current");
     tabs.replaceChildren(...TABS.map(([key, en]) => {
-      const b = button(key === active ? "on" : "", "", tr(en));
+      const b = desktop ? button(key === active ? "on" : "", tr(en), icon(panelIcons[key]))
+        : button(key === active ? "on" : "", "", tr(en));
       b.dataset.panel = key;
       b.setAttribute("aria-current", String(key === active));
       b.addEventListener("click", () => openPanel(key));

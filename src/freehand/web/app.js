@@ -3101,7 +3101,7 @@ function commandPalette() {
 
 function initPanelResize() {
   for (const [id, prop, min, max, direction] of [
-    ["side", "--sidebar-width", 210, 420, 1], ["drawer", "--drawer-width", 340, 900, -1],
+    ["side", "--sidebar-width", 210, 420, 1], ["drawer", "--drawer-width", desktop ? 290 : 340, 900, -1],
   ]) {
     const panel = $(id), handle = el("div", `resize-handle resize-${id}`);
     handle.tabIndex = 0;
@@ -3997,7 +3997,13 @@ function projectHead(p, open, browse = false) {
   // a closed folder for a folded project, an open one for a project whose conversations show
   const mark = icon(open ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
-  head.append(mark, el("span", "name raw", p.name), tools);
+  if (desktop) {
+    const badge = el("span", "project-initials raw", Array.from(p.name).slice(0, 2).join("").toUpperCase());
+    badge.setAttribute("aria-hidden", "true");
+    badge.style.setProperty("--hue", String((p.name.codePointAt(0) * 41 + p.name.length * 19) % 360));
+    head.append(badge);
+  } else head.append(mark);
+  head.append(el("span", "name raw", p.name), tools);
   if (browse) {
     head.classList.add("row", "folder");
     head.classList.toggle("current", open);

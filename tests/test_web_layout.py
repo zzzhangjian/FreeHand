@@ -67,6 +67,10 @@ def test_desktop_workspace_docks_its_sidebar_and_file_panel(client, chrome_page)
     page.wait_for("getComputedStyle($('drawer')).transform === 'none'")
     assert page.eval("document.querySelector('.desktop-wordmark').checkVisibility()")
     assert page.eval("document.title.endsWith('WorkFreeHand')")
+    assert page.eval("""document.querySelectorAll('.workspace-rail button').length === 4 &&
+        document.querySelectorAll('.drawer-tabs button[aria-label] svg').length === 4 &&
+        document.querySelector('.workspace-create').checkVisibility() &&
+        $('head').offsetHeight === document.querySelector('#drawer > header').offsetHeight""")
     assert page.eval("""(() => {
         const side = $('side').getBoundingClientRect();
         const main = document.querySelector('main').getBoundingClientRect();
