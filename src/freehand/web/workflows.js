@@ -147,9 +147,157 @@
     void load();
   }
 
-  async function draft(project, source = null, selection = "") {
-    const key = `workfreehand.draft:${JSON.stringify([project, source])}`;
+  const draftKey = (project, source) => `workfreehand.draft:${JSON.stringify([project, source])}`;
+  const templateRef = (template) => ({ template: template.id, version: template.version });
+  const localized = (item, key) => document.documentElement.lang === "zh-CN" ? item[`${key}_zh`] : item[key];
+  const favoritesKey = "freehand.workflowFavorites";
+
+  function templateNodes(template) {
+    const list = el("ol", "workflow-template-nodes");
+    const roles = new Map(template.nodes.map((node) => [node.id, localized(node, "role")]));
+    for (const node of template.nodes) {
+      const line = el("li", "raw", roles.get(node.id));
+      if (node.dependencies.length) {
+        line.append(el("small", "muted raw", ` ← ${node.dependencies.map((id) => roles.get(id)).join(", ")}`));
+      }
+      list.append(line);
+    }
+    return list;
+  }
+
+  async function templateLibrary(host, select) {
+    const root = el("div", "workflow-panel workflow-template-library");
+    host.append(root);
+    let templates;
+    try { ({ templates } = await api("/api/workflow-templates")); }
+    catch (error) { root.append(el("p", "workflow-error", error.message)); return; }
+    if (!root.isConnected) return;
+    const tabs = el("div", "wb-tabs"), list = el("div", "workflow-panel");
+    const search = el("input");
+    search.type = "search";
+    search.placeholder = "Search";
+    search.setAttribute("aria-label", "Search");
+    let onlyFavorites = false;
+    const saved = recall(favoritesKey, []);
+    let favorites = Array.isArray(saved) ? [...new Set(saved)] : [];
+    const libraryTab = button("Template library", () => { onlyFavorites = false; render(); });
+    const favoritesTab = button("Favorites", () => { onlyFavorites = true; render(); });
+    tabs.append(libraryTab, favoritesTab);
+    function render() {
+      const expanded = new Set([...list.querySelectorAll("details[open]")].map((item) => item.dataset.template));
+      libraryTab.setAttribute("aria-pressed", String(!onlyFavorites));
+      favoritesTab.setAttribute("aria-pressed", String(onlyFavorites));
+      const visible = onlyFavorites ? favorites.map((id) => templates.find((t) => t.id === id)).filter(Boolean)
+        : templates;
+      const query = search.value.trim().toLowerCase();
+      list.replaceChildren();
+      for (const template of visible) {
+        if (!localized(template, "name").toLowerCase().includes(query)) continue;
+        const item = el("details", "workflow-template");
+        item.dataset.template = template.id;
+        item.open = expanded.has(template.id);
+        const position = favorites.indexOf(template.id);
+        const toggle = button(position < 0 ? "Add to favorites" : "Remove from favorites", () => {
+          favorites = position < 0 ? [...favorites, template.id] : favorites.filter((id) => id !== template.id);
+          keep(favoritesKey, favorites); render();
+        });
+        const controls = el("div", "workflow-actions");
+        controls.append(button("Use template", () => select(template), "btn ink"), toggle);
+        if (onlyFavorites) {
+          for (const [offset, label] of [[-1, "Move up"], [1, "Move down"]]) {
+            const move = button(label, () => {
+              const target = position + offset;
+              [favorites[position], favorites[target]] = [favorites[target], favorites[position]];
+              keep(favoritesKey, favorites); render();
+            });
+            move.disabled = position + offset < 0 || position + offset >= favorites.length;
+            controls.append(move);
+          }
+        }
+        item.append(el("summary", "raw", localized(template, "name")), el("p", "muted raw",
+          localized(template, "example")), templateNodes(template), controls);
+        list.append(item);
+      }
+      if (!list.childElementCount) list.append(el("p", "muted", "No matches"));
+    }
+    search.addEventListener("input", render);
+    root.append(tabs, search, list);
+    render();
+  }
+
+  const chooseTemplateProject = (current) => choose("Choose a project", "", (view.overview?.projects || [])
+    .filter((item) => !item.missing).map((item) => ({
+      value: item.path, label: item.name, detail: item.path, current: item.path === current,
+    })));
+
+  async function applyTemplate(template) {
+    const currentProject = view.session ? view.state?.project : place();
+    const project = currentProject || await chooseTemplateProject();
+    if (project) await templateDraft(project, currentProject ? view.session : null, templateRef(template));
+  }
+
+  async function templateDraft(project, source, reference, selection = "") {
+    const key = draftKey(project, source);
     const previous = recall(key, {}) || {};
+    const initial = { ...previous, goal: previous.goal || "", materials: previous.materials ?? selection };
+    let plan;
+    try { plan = await api("/api/workflow-templates/plan", { ...reference, goal: "", materials: "" }); }
+    catch (error) { toast(error.message); return; }
+    const next = await openDialog((box, done) => {
+      const form = el("form", "workflow-form workflow-plan-draft"), goal = el("textarea"), materials = el("textarea");
+      goal.value = initial.goal;
+      materials.value = initial.materials;
+      goal.maxLength = materials.maxLength = 32_000;
+      const field = (label, control) => {
+        const node = el("label", "", label);
+        node.append(control);
+        return node;
+      };
+      const payload = () => ({ ...reference, goal: goal.value, materials: materials.value });
+      const remember = () => keep(key, { ...initial, ...payload() });
+      const actions = el("div", "workflow-actions");
+      const save = el("button", "btn ink", "Save draft"), error = el("p", "workflow-error");
+      save.type = "submit";
+      error.setAttribute("role", "alert");
+      actions.append(save, button("Single task", () => {
+        keep(key, { ...initial, goal: goal.value, materials: materials.value, template: null });
+        done("single");
+      }), button("Choose a project", () => { remember(); done("project"); }));
+      form.append(field("Task goal", goal), field("Materials", materials), templateNodes(plan), error, actions);
+      form.addEventListener("input", remember);
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        save.disabled = true;
+        try {
+          const submitted = payload();
+          await api("/api/workflow-templates/plan", submitted);
+          if (form.isConnected && JSON.stringify(submitted) === JSON.stringify(payload())) {
+            keep(key, { ...initial, ...submitted });
+            done(null);
+          } else save.disabled = false;
+        }
+        catch (failure) { error.textContent = failure.message; save.disabled = false; }
+      });
+      box.setAttribute("aria-label", localized(plan, "name"));
+      box.append(el("h2", "raw", localized(plan, "name")), el("p", "muted raw", project),
+        el("p", "muted raw", localized(plan, "example")), form);
+      remember();
+    }, "workflow-dialog");
+    if (next === "single") await draft(project, source);
+    if (next === "project") {
+      const target = await chooseTemplateProject(project);
+      if (!target || target === project) await templateDraft(project, source, reference);
+      else await templateDraft(target, null, reference);
+    }
+  }
+
+  async function draft(project, source = null, selection = "") {
+    const key = draftKey(project, source);
+    const previous = recall(key, {}) || {};
+    if (previous.template) {
+      await templateDraft(project, source, { template: previous.template, version: previous.version }, selection);
+      return;
+    }
     let capable;
     try { capable = await api("/api/task-executors"); }
     catch (error) { toast(error.message); return; }
@@ -412,6 +560,6 @@
   };
   addEventListener("freehand-state", controls);
   window.freehandTasks = { enabled, newMenu, projectStatus, runningOnly, forProject, appendHistory, searchRows,
-    controls, close, pendingTasks, reviewRows };
+    controls, close, pendingTasks, reviewRows, templateLibrary, applyTemplate };
   controls();
 })();

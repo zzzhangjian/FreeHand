@@ -7091,7 +7091,8 @@ const showContext = guard(async () => {
 // ---- settings -----------------------------------------------------------------------------------------------------
 const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
               ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
-              ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
+              ["workflows", "Workflows"], ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"],
+              ["about", "About"]];
 const SETTINGS_GROUPS = { mcp: "Tools", usage: "Data", about: "Freehand" };
 // what each page is for, under its title: one line, in the person's terms
 const SETTINGS_HEADS = {
@@ -7102,6 +7103,7 @@ const SETTINGS_HEADS = {
   context: ["Context", "What happens when a long conversation outgrows the model's context window."],
   mcp: ["MCP servers", "Tools from MCP servers. The model reaches them from bash with freehand mcp."],
   skills: ["Skills", "Instructions you keep for particular kinds of task, read by the model when one matches."],
+  workflows: ["Workflows", ""],
   usage: ["Usage", "What your conversations cost, estimated from the tokens they used."],
   workspaces: ["Workspaces", "Folders Freehand made so a conversation could work apart from your checkout."],
   trash: ["Trash", "Deleted conversations, with their history, until you delete them for good."],
@@ -7207,7 +7209,7 @@ async function openSettings(tab = null, adding = null) {
   let confirming = null, notifyNote = "";
   window.freehandWorkbench?.resetModels(adding);
   const mcpDraft = { name: "", target: "", pairs: "" };
-  await openDialog((box, done) => {
+  const template = await openDialog((box, done) => {
     const alive = () => dialog.open && dialogResolve === done;
     const close = el("button", "icon settings-close");
     close.type = "button";
@@ -7265,6 +7267,9 @@ async function openSettings(tab = null, adding = null) {
           data = await api(settingsUrl);
           if (alive()) draw();
         }});
+      },
+      workflows() {
+        void window.freehandTasks.templateLibrary(pane, (template) => done(template));
       },
       defaults() {
         const v = data.values;
@@ -7543,6 +7548,7 @@ async function openSettings(tab = null, adding = null) {
       }
     };
     for (const [id, label] of TABS) {
+      if (id === "workflows" && !window.freehandTasks?.enabled()) continue;
       if (SETTINGS_GROUPS[id]) nav.append(el("h3", "settings-group", SETTINGS_GROUPS[id]));
       const button = el("button", "", label);
       button.type = "button";
@@ -7576,6 +7582,7 @@ async function openSettings(tab = null, adding = null) {
   }, "wide settings");
   clearInterval(poll);
   if (data) view.notify = data.values.notify;
+  if (template) await window.freehandTasks?.applyTemplate(template);
 }
 
 function connect(which) {

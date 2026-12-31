@@ -1898,4 +1898,11 @@ export default {
   "Select a model to check Pi credentials": "Виберіть модель для перевірки облікових даних Pi",
   "Check versions and credentials": "Перевірити версії та облікові дані",
   "Materials": "Матеріали",
+  "Workflows": "Робочі процеси",
+  "Template library": "Бібліотека шаблонів",
+  "Use template": "Використати шаблон",
+  "Move up": "Перемістити вгору",
+  "Move down": "Перемістити вниз",
+  "Single task": "Окреме завдання",
+  "Save draft": "Зберегти чернетку",
 };

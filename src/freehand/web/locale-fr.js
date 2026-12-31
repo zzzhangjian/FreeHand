@@ -1950,4 +1950,11 @@ export default {
   "Select a model to check Pi credentials": "Choisissez un modèle pour vérifier les identifiants de Pi",
   "Check versions and credentials": "Vérifier les versions et les identifiants",
   "Materials": "Documents",
+  "Workflows": "Flux de travail",
+  "Template library": "Bibliothèque de modèles",
+  "Use template": "Utiliser le modèle",
+  "Move up": "Monter",
+  "Move down": "Descendre",
+  "Single task": "Tâche unique",
+  "Save draft": "Enregistrer le brouillon",
 };

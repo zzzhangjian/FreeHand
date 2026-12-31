@@ -1636,6 +1636,13 @@
     "Select a model to check Pi credentials": "请选择模型以检查 Pi 凭据",
     "Check versions and credentials": "检查版本和凭据",
     "Materials": "材料",
+    "Workflows": "工作流",
+    "Template library": "模板库",
+    "Use template": "使用模板",
+    "Move up": "上移",
+    "Move down": "下移",
+    "Single task": "单层任务",
+    "Save draft": "保存草稿",
   };
 
   // Match preformatted UI labels only. New dynamic labels should use tr(key, ...values) directly.

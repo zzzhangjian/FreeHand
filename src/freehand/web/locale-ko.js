@@ -1715,4 +1715,11 @@ export default {
   "Select a model to check Pi credentials": "Pi 자격 증명을 확인할 모델을 선택하세요",
   "Check versions and credentials": "버전 및 자격 증명 확인",
   "Materials": "자료",
+  "Workflows": "워크플로",
+  "Template library": "템플릿 라이브러리",
+  "Use template": "템플릿 사용",
+  "Move up": "위로 이동",
+  "Move down": "아래로 이동",
+  "Single task": "단일 작업",
+  "Save draft": "초안 저장",
 };

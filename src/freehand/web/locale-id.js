@@ -1900,4 +1900,11 @@ export default {
   "Select a model to check Pi credentials": "Pilih model untuk memeriksa kredensial Pi",
   "Check versions and credentials": "Periksa versi dan kredensial",
   "Materials": "Materi",
+  "Workflows": "Alur kerja",
+  "Template library": "Pustaka templat",
+  "Use template": "Gunakan templat",
+  "Move up": "Pindah ke atas",
+  "Move down": "Pindah ke bawah",
+  "Single task": "Tugas tunggal",
+  "Save draft": "Simpan draf",
 };

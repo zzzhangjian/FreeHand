@@ -36,3 +36,9 @@
 .workflow-review-project { display: block; overflow: hidden; text-overflow: ellipsis; }
 .workflow-inbox-review { margin-block-end: 12px; }
 .workflow-probes { margin-block: 8px; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.workflow-template { border: 1px solid var(--hair); border-radius: var(--radius-s); padding: 12px; }
+.workflow-template summary { cursor: pointer; font-weight: 600; }
+.workflow-template[open] summary { margin-bottom: 8px; }
+.workflow-template-nodes { margin: 8px 0; padding-inline-start: 24px; }
+.workflow-template-nodes small { margin-inline-start: 4px; }
+.workflow-template-library button[aria-pressed="true"] { background: var(--press); }

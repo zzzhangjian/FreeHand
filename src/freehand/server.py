@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, safepath, session, session_search,
-                      snapshots, ui, usercommands, workbench, workflows)
+                      snapshots, ui, usercommands, workbench, workflow_templates, workflows)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, osutil, providers
@@ -1309,6 +1309,8 @@ class Handler(BaseHTTPRequestHandler):
                                      before=before))
         elif parts == ["api", "task-executors"]:
             self.json(workflows.capabilities())
+        elif parts == ["api", "workflow-templates"]:
+            self.json({"templates": workflow_templates.catalog()})
         elif len(parts) == 3 and parts[:2] == ["api", "tasks"]:
             after = query.get("after", "0")
             if not re.fullmatch(r"\d{1,18}", after):
@@ -1613,6 +1615,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(model, str) or len(model) > 1000 or model.lstrip().startswith("-") or "\0" in model:
                 raise ApiError(400, "Invalid Pi model.")
             return workflows.capabilities(probe=True, pi_model=model.strip())
+        if parts == ["api", "workflow-templates", "plan"]:
+            return workflow_templates.bind(data)
         if parts == ["api", "projects", "rename"]:
             hub.rename_project(data.get("path"), data.get("name"))
             return {"ok": True}

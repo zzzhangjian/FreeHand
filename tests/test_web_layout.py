@@ -351,6 +351,44 @@ else:
     assert not page.exceptions
 
 
+def test_desktop_task_template_favorites_and_apply_preserve_draft(client, chrome_page):
+    page = chrome_page
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'darwin'};"})
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('en'); document.querySelector('.workflow-from-chat').click()")
+    page.wait_for("dialog.open && Boolean(dialog.querySelector('.workflow-form'))")
+    page.eval("""(() => {
+        const goal = dialog.querySelector('textarea');
+        const materials = dialog.querySelector('.workflow-materials');
+        goal.value = 'Keep the current goal';
+        materials.value = 'Keep the selected source';
+        materials.dispatchEvent(new Event('input', {bubbles: true}));
+        dialog.close();
+        void openSettings('workflows');
+    })()""")
+    page.wait_for("document.querySelectorAll('.workflow-template').length === 4")
+    page.eval("""(() => {
+        const select = (id) => document.querySelector('.workflow-template[data-template="' + id + '"]');
+        for (const id of ['code-review', 'feature-delivery']) select(id).querySelector('button:nth-child(2)').click();
+        document.querySelector('.workflow-template-library .wb-tabs button:nth-child(2)').click();
+        select('feature-delivery').querySelector('button:nth-child(3)').click();
+    })()""")
+    assert page.eval("Array.from(document.querySelectorAll('.workflow-template'), n => n.dataset.template)") == [
+        "feature-delivery", "code-review"]
+    page.eval("document.querySelector('.workflow-template[data-template=code-review] button').click()")
+    page.wait_for("dialog.open && Boolean(dialog.querySelector('.workflow-plan-draft'))")
+    assert page.eval("Array.from(dialog.querySelectorAll('textarea'), n => n.value)") == [
+        "Keep the current goal", "Keep the selected source"]
+    assert page.eval("dialog.querySelectorAll('.workflow-template-nodes li').length") == 3
+    page.eval("dialog.querySelector('form').requestSubmit()")
+    page.wait_for("!dialog.open")
+    assert client.request("/api/tasks?all=1")[1]["items"] == []
+    page.eval("document.querySelector('.workflow-from-chat').click()")
+    page.wait_for("dialog.open && Boolean(dialog.querySelector('.workflow-plan-draft'))")
+    assert page.eval("dialog.getAttribute('aria-label')") == "Multi-angle code review"
+    assert not page.exceptions
+
+
 def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, chrome_page):
     from test_no_project import record
 

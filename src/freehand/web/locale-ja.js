@@ -1711,4 +1711,11 @@ export default {
   "Select a model to check Pi credentials": "モデルを選択して Pi の認証情報を確認",
   "Check versions and credentials": "バージョンと認証情報を確認",
   "Materials": "資料",
+  "Workflows": "ワークフロー",
+  "Template library": "テンプレートライブラリ",
+  "Use template": "テンプレートを使う",
+  "Move up": "上へ移動",
+  "Move down": "下へ移動",
+  "Single task": "単一タスク",
+  "Save draft": "下書きを保存",
 };

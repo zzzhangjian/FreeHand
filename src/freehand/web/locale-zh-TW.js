@@ -1655,4 +1655,11 @@ export default {
   "Select a model to check Pi credentials": "請選擇模型以檢查 Pi 憑證",
   "Check versions and credentials": "檢查版本與憑證",
   "Materials": "材料",
+  "Workflows": "工作流程",
+  "Template library": "範本庫",
+  "Use template": "使用範本",
+  "Move up": "上移",
+  "Move down": "下移",
+  "Single task": "單層任務",
+  "Save draft": "儲存草稿",
 };

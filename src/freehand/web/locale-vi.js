@@ -1879,4 +1879,11 @@ export default {
   "Select a model to check Pi credentials": "Chọn mẫu mô hình để kiểm tra thông tin xác thực của Pi",
   "Check versions and credentials": "Kiểm tra phiên bản và thông tin xác thực",
   "Materials": "Tài liệu",
+  "Workflows": "Quy trình",
+  "Template library": "Thư viện mẫu",
+  "Use template": "Dùng mẫu",
+  "Move up": "Chuyển lên",
+  "Move down": "Chuyển xuống",
+  "Single task": "Nhiệm vụ đơn",
+  "Save draft": "Lưu bản nháp",
 };

@@ -1930,4 +1930,11 @@ export default {
   "Select a model to check Pi credentials": "Modell auswählen, um Pi-Anmeldedaten zu prüfen",
   "Check versions and credentials": "Versionen und Anmeldedaten prüfen",
   "Materials": "Materialien",
+  "Workflows": "Arbeitsabläufe",
+  "Template library": "Vorlagenbibliothek",
+  "Use template": "Vorlage verwenden",
+  "Move up": "Nach oben",
+  "Move down": "Nach unten",
+  "Single task": "Einzelaufgabe",
+  "Save draft": "Entwurf speichern",
 };

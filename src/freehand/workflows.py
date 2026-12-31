@@ -294,7 +294,8 @@ class Tasks:
         if materials and len(goal.strip() + MATERIAL_SEPARATOR + materials) > INPUT_LIMIT:
             raise TaskError(f"The goal and materials must fit within {INPUT_LIMIT} characters.")
         if (executor not in ("demo", "model", "freehand", *EXTERNAL)
-                or type(body.get("depth", 1)) is not int or body.get("depth", 1) != 1):
+                or type(body.get("depth", 1)) is not int or body.get("depth", 1) != 1
+                or body.get("template") is not None):
             raise TaskError("Choose a supported single-layer executor.", 409)
         connection = body.get("connection") if executor in ("model", "freehand") else None
         model = body.get("model") if executor != "demo" else None

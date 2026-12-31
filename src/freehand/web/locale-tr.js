@@ -1885,4 +1885,11 @@ export default {
   "Select a model to check Pi credentials": "Pi kimlik bilgilerini denetlemek için model seçin",
   "Check versions and credentials": "Sürümleri ve kimlik bilgilerini denetle",
   "Materials": "Materyaller",
+  "Workflows": "İş akışları",
+  "Template library": "Şablon kitaplığı",
+  "Use template": "Şablonu kullan",
+  "Move up": "Yukarı taşı",
+  "Move down": "Aşağı taşı",
+  "Single task": "Tek görev",
+  "Save draft": "Taslağı kaydet",
 };

@@ -1911,4 +1911,11 @@ export default {
   "Select a model to check Pi credentials": "Selecciona un modelo para comprobar las credenciales de Pi",
   "Check versions and credentials": "Comprobar versiones y credenciales",
   "Materials": "Materiales",
+  "Workflows": "Flujos de trabajo",
+  "Template library": "Biblioteca de plantillas",
+  "Use template": "Usar plantilla",
+  "Move up": "Subir",
+  "Move down": "Bajar",
+  "Single task": "Tarea individual",
+  "Save draft": "Guardar borrador",
 };
